@@ -500,7 +500,7 @@ Persistência no Banco SQLite
 Score de Risco e Alertas
 
 ```
-# 📡 Fontes de Dados
+#  Fontes de Dados
 
 ## Telemetria
 
@@ -673,7 +673,7 @@ Os arquivos de log são armazenados na pasta:
 logs/
 ```
 
-# 📊 Fluxo de Processamento
+#  Fluxo de Processamento
 
 O funcionamento integrado do AgroGuardian AI ocorre por meio de um fluxo contínuo que conecta a coleta de dados, o processamento das informações, a análise de risco, a previsão do modelo de Machine Learning e o armazenamento dos resultados.
 
@@ -763,7 +763,7 @@ agroguardian-ai/
 ├── requirements.txt
 └── wokwi.toml
 ```
-# ▶️ Como Executar
+#  Como Executar
 
 ## 1. Instalar as dependências
 
@@ -852,13 +852,13 @@ Nesta etapa, o foco principal foi transformar os componentes anteriormente desen
 
 
 
-# 🎥 Demonstração
+#  🎥 Apresentação em Vídeo
 
 > O link para o vídeo de demonstração da Sprint 3 será adicionado após a gravação da apresentação do fluxo integrado de ponta a ponta.
 
 ---
 
-# 👩‍💻 Desenvolvimento
+#  Desenvolvimento
 
 Projeto desenvolvido como parte do **Challenge Sompo Seguros — FIAP**, utilizando conceitos de:
 
