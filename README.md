@@ -455,3 +455,418 @@ https://youtu.be/jBynvIRIsOc
 
 ---
 #  Sprint 3
+
+Nesta terceira etapa do Challenge Sompo Seguros, o AgroGuardian AI evoluiu para um sistema integrado, conectando as fontes de dados, regras de análise de risco, banco de dados, modelo de Machine Learning e camada de visualização.
+
+O objetivo desta Sprint foi transformar os componentes desenvolvidos anteriormente em um MVP funcional, demonstrando o fluxo completo de ponta a ponta:
+
+> **Sensores e API externa → Backend Python → Análise de risco → Modelo de Machine Learning → Banco de Dados → Resultado para o usuário**
+
+##  Objetivo
+
+Integrar os componentes desenvolvidos nas etapas anteriores em um único fluxo funcional capaz de:
+
+- Receber dados de telemetria;
+- Obter dados ambientais por meio de API externa;
+- Processar e validar os dados recebidos;
+- Aplicar regras de risco;
+- Executar o modelo preditivo;
+- Gerar um score de risco;
+- Persistir as informações no banco de dados;
+- Registrar eventos e decisões por meio de logs.
+
+---
+
+#  Arquitetura da Solução
+
+```text
+ESP32 / Sensores
+        │
+        ▼
+   Backend Python
+        │
+        ├──────────────► API Climática Externa
+        │
+        ▼
+Validação e Análise de Risco
+        │
+        ▼
+Modelo de Machine Learning
+        │
+        ▼
+Persistência no Banco SQLite
+        │
+        ▼
+Score de Risco e Alertas
+
+```
+# 📡 Fontes de Dados
+
+## Telemetria
+
+Os dados operacionais são recebidos a partir de um **ESP32**, utilizando sensores simulados no **Wokwi**.
+
+### Sensores utilizados
+
+| Sensor | Variável monitorada |
+|---|---|
+| Potenciômetro | Umidade do solo |
+| MPU6050 | Inclinação da máquina |
+| Sensor de distância | Distância do corpo d'água |
+
+### Umidade do solo
+
+O potenciômetro é utilizado para simular a leitura da umidade do solo.
+
+| Umidade | Condição | Risco |
+|---|---|---|
+| ≤ 50% | Seco/Adequado | LOW |
+| > 50% até 70% | Úmido | MEDIUM |
+| > 70% até 85% | Muito úmido | HIGH |
+| > 85% | Próximo da saturação | CRITICAL |
+
+---
+
+## Inclinação da máquina
+
+O sensor **MPU6050** é utilizado para identificar a inclinação da máquina.
+
+As leituras são divididas em:
+
+- **Pitch:** inclinação frontal/traseira;
+- **Roll:** inclinação lateral.
+
+| Inclinação absoluta | Risco |
+|---|---|
+| ≤ 5° | LOW |
+| > 5° até 10° | MEDIUM |
+| > 10° até 15° | HIGH |
+| > 15° | CRITICAL |
+
+---
+
+## Distância do corpo d'água
+
+A distância é utilizada como indicador de risco operacional relacionado à proximidade da máquina com áreas alagadas ou corpos d'água.
+
+> **Observação:** devido às limitações de componentes disponíveis no Wokwi, o sensor utilizado na simulação representa o comportamento que seria obtido por um sensor LiDAR em um cenário real.
+
+| Distância | Risco |
+|---|---|
+| > 100 m | LOW |
+| 50–100 m | MEDIUM |
+| 20–50 m | HIGH |
+| < 20 m | CRITICAL |
+
+---
+
+#  Integração com API Climática
+
+Para complementar os dados dos sensores, o sistema foi integrado a uma **API externa de dados climáticos**.
+
+A integração é realizada pelo arquivo:
+
+```text
+weather_data_service.py
+```
+
+#  Machine Learning
+
+O AgroGuardian AI utiliza um modelo de Machine Learning desenvolvido e treinado nas etapas anteriores do projeto para classificar o nível de risco operacional.
+
+Na Sprint 3, o modelo foi integrado ao fluxo principal do sistema, recebendo os dados processados provenientes da telemetria e das fontes climáticas para realizar a previsão do risco.
+
+As variáveis analisadas incluem informações relacionadas a:
+
+- Umidade do solo;
+- Inclinação da máquina;
+- Distância do corpo d'água;
+- Precipitação;
+- Condições operacionais processadas pelo sistema.
+
+Após o processamento dos dados, o modelo retorna:
+
+- Classificação do risco previsto;
+- Score preditivo;
+- Probabilidade associada a cada nível de risco.
+
+Os níveis de classificação utilizados pelo sistema são:
+
+```text
+LOW
+MEDIUM
+HIGH
+CRITICAL
+```
+
+#  Persistência dos Dados
+
+Os dados recebidos e processados pelo sistema são armazenados em um banco de dados **SQLite**.
+
+Durante o fluxo de execução, as informações provenientes da telemetria e da integração com dados climáticos são processadas pelas regras de risco e pelo modelo de Machine Learning. Os resultados gerados são então persistidos no banco de dados, permitindo a manutenção de um histórico das análises realizadas.
+
+A persistência dos dados permite:
+
+- Armazenar as leituras recebidas pelo sistema;
+- Manter um histórico das análises realizadas;
+- Registrar os riscos identificados para cada variável;
+- Armazenar o risco operacional identificado;
+- Registrar as previsões realizadas pelo modelo de Machine Learning;
+- Armazenar os scores preditivos gerados;
+- Garantir maior rastreabilidade das informações processadas.
+
+##  Dados Persistidos
+
+Os registros armazenados no banco incluem:
+
+```text
+- Umidade do solo
+- Pitch
+- Roll
+- Distância da água
+- Precipitação
+
+- Risco da umidade
+- Risco do pitch
+- Risco do roll
+- Risco da distância
+- Risco da precipitação
+
+- Risco operacional
+- Risco previsto pelo modelo
+- Score preditivo
+
+- Data e horário do registro
+```
+#  Segurança e Integridade
+
+Nesta etapa, foram implementados cuidados básicos relacionados à proteção de informações sensíveis, à integridade da execução e à rastreabilidade das operações realizadas pelo sistema.
+
+As medidas implementadas buscam evitar a exposição de dados sensíveis no repositório e permitir o acompanhamento de eventos importantes durante a execução da aplicação.
+
+---
+
+##  Variáveis de Ambiente
+
+As informações utilizadas na integração com serviços externos são armazenadas em variáveis de ambiente por meio do arquivo:
+
+```text
+.env
+```
+##  Logs
+
+O sistema possui um módulo responsável pelo registro de eventos importantes durante a execução da aplicação.
+
+Os logs permitem acompanhar e rastrear as principais etapas do funcionamento do sistema, como:
+
+- Inicialização do sistema;
+- Recebimento dos dados;
+- Processamento das informações;
+- Execução das análises de risco;
+- Execução do modelo de Machine Learning;
+- Persistência dos resultados;
+- Ocorrência de possíveis erros.
+
+Os arquivos de log são armazenados na pasta:
+
+```text
+logs/
+```
+
+# 📊 Fluxo de Processamento
+
+O funcionamento integrado do AgroGuardian AI ocorre por meio de um fluxo contínuo que conecta a coleta de dados, o processamento das informações, a análise de risco, a previsão do modelo de Machine Learning e o armazenamento dos resultados.
+
+O fluxo da solução ocorre da seguinte forma:
+
+1. O sistema recebe os dados enviados pelo **ESP32**;
+2. Os sensores fornecem as informações de telemetria relacionadas à umidade do solo, inclinação da máquina e distância do corpo d'água;
+3. O backend recebe, organiza e processa os dados coletados;
+4. Uma **API externa** fornece os dados de precipitação utilizados na análise;
+5. As variáveis recebidas são avaliadas individualmente de acordo com as regras de classificação de risco;
+6. Os dados processados são enviados ao modelo de **Machine Learning**;
+7. O modelo realiza a previsão do risco operacional;
+8. Com base no resultado da previsão, o sistema gera um **score preditivo**;
+9. Os dados, riscos identificados, previsão e score são armazenados no banco de dados **SQLite**;
+10. Os resultados ficam disponíveis para consulta e visualização pelo usuário.
+
+De forma resumida, o fluxo pode ser representado da seguinte maneira:
+
+```text
+ESP32 / Sensores
+        ↓
+Recebimento dos dados de telemetria
+        ↓
+Backend em Python
+        ↓
+Integração com API Climática
+        ↓
+Processamento das variáveis
+        ↓
+Análise das regras de risco
+        ↓
+Modelo de Machine Learning
+        ↓
+Previsão do risco operacional
+        ↓
+Geração do score preditivo
+        ↓
+Persistência no SQLite
+        ↓
+Consulta e visualização dos resultados
+
+```
+#  Estrutura do Projeto
+
+```text
+agroguardian-ai/
+│
+├── .pio/
+├── .vscode/
+│
+├── dashboard/
+│
+├── data/
+│
+├── database/
+│
+├── logs/
+│
+├── models/
+│
+├── src/
+│   │
+│   ├── __pycache__/
+│   │
+│   ├── ml/
+│   │
+│   ├── risk/
+│   │
+│   ├── sensors/
+│   │
+│   ├── weather/
+│   │
+│   ├── constants.h
+│   ├── database_setup.py
+│   ├── dataset_generator.py
+│   ├── logger.py
+│   ├── main.ino
+│   ├── main.py
+│   ├── menu.py
+│   └── model.py
+│
+├── .env
+├── .gitignore
+├── diagram.json
+├── platformio.ini
+├── README.md
+├── requirements.txt
+└── wokwi.toml
+```
+# ▶️ Como Executar
+
+## 1. Instalar as dependências
+
+Com o Python instalado, execute o comando abaixo para instalar as bibliotecas necessárias:
+
+```bash
+pip install -r requirements.txt
+```
+
+---
+
+## 2. Configurar as variáveis de ambiente
+
+Crie um arquivo chamado:
+
+```env
+.env
+```
+
+No arquivo, configure as informações necessárias para os serviços externos utilizados pela aplicação.
+
+> **Importante:** o arquivo `.env` não deve ser enviado ao repositório, pois contém informações específicas do ambiente de execução e possíveis dados sensíveis, como chaves de APIs.
+
+---
+
+## 3. Executar o sistema
+
+Após instalar as dependências e configurar o ambiente, execute:
+
+```bash
+python src/menu.py
+```
+
+O menu principal será iniciado, permitindo a execução das funcionalidades disponíveis no sistema.
+
+#  Funcionalidades Implementadas na Sprint 3
+
+Nesta Sprint, o AgroGuardian AI evoluiu para a integração dos principais componentes desenvolvidos nas etapas anteriores, formando um fluxo funcional de ponta a ponta.
+
+As principais funcionalidades implementadas foram:
+
+- Integração com o ESP32 para recebimento de dados de telemetria;
+- Recebimento e processamento das informações fornecidas pelos sensores;
+- Integração com uma API externa para obtenção de dados climáticos;
+- Obtenção da variável de precipitação para complementar a análise de risco;
+- Análise das variáveis por meio de regras de classificação de risco;
+- Integração com o modelo de Machine Learning desenvolvido anteriormente;
+- Realização da previsão do risco operacional;
+- Geração de score preditivo com base nas probabilidades retornadas pelo modelo;
+- Classificação dos níveis de risco em `LOW`, `MEDIUM`, `HIGH` e `CRITICAL`;
+- Persistência dos dados, análises e resultados no banco de dados SQLite;
+- Armazenamento do histórico das leituras e análises realizadas;
+- Implementação de logs para rastreamento de eventos e possíveis erros durante a execução;
+- Utilização de variáveis de ambiente por meio do arquivo `.env`;
+- Proteção de arquivos sensíveis e arquivos gerados durante a execução por meio do `.gitignore`.
+
+Essas implementações representam a evolução do projeto para um **MVP integrado**, conectando fontes de dados, processamento, regras de risco, Machine Learning, persistência e mecanismos básicos de segurança e rastreabilidade.
+
+#  Evolução do Projeto
+
+O desenvolvimento do **AgroGuardian AI** foi realizado de forma incremental ao longo das Sprints.
+
+##  Sprint 1
+
+Concepção da solução, definição do problema, personas, variáveis de risco e arquitetura inicial.
+
+##  Sprint 2
+
+Desenvolvimento do dataset, estruturação do banco de dados, treinamento do modelo de Machine Learning, validações e desenvolvimento inicial da camada de visualização.
+
+##  Sprint 3
+
+Integração dos componentes desenvolvidos nas etapas anteriores em um fluxo funcional, conectando:
+
+- Sensores e telemetria;
+- Backend em Python;
+- API externa;
+- Regras de classificação de risco;
+- Modelo de Machine Learning;
+- Banco de dados;
+- Registro de logs.
+
+Nesta etapa, o foco principal foi transformar os componentes anteriormente desenvolvidos em uma solução integrada, permitindo demonstrar o fluxo de ponta a ponta.
+
+---
+
+
+
+# 🎥 Demonstração
+
+> O link para o vídeo de demonstração da Sprint 3 será adicionado após a gravação da apresentação do fluxo integrado de ponta a ponta.
+
+---
+
+# 👩‍💻 Desenvolvimento
+
+Projeto desenvolvido como parte do **Challenge Sompo Seguros — FIAP**, utilizando conceitos de:
+
+- Python;
+- Internet das Coisas;
+- Banco de Dados;
+- Engenharia de Dados;
+- Machine Learning;
+- Integração de Sistemas;
+- APIs;
+- Segurança da Informação.
