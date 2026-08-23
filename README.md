@@ -6,6 +6,7 @@
 
 - [ Sprint 1](#sprint-1)
 - [ Sprint 2](#sprint-2)
+- [ Sprint 3](#sprint-3)
 
 ---
 
@@ -242,8 +243,6 @@ O desenvolvimento do **AgroGuardian AI** seguirá uma abordagem incremental, gar
 ## 🎥 Apresentação em Vídeo
 
 Link do vídeo: https://youtu.be/261MIbsOJ_M?si=QonzMxd4Xf-3H_bO
-
-> Projeto desenvolvido individualmente, contemplando todas as etapas da solução, da concepção à arquitetura.
 ---
 
 #  Sprint 2
@@ -453,3 +452,6 @@ As recomendações são geradas dinamicamente conforme o nível de risco identif
 Link do vídeo:
 
 https://youtu.be/jBynvIRIsOc
+
+---
+#  Sprint 3
