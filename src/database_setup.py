@@ -1,132 +1,138 @@
 import sqlite3
-import pandas as pd
-import os
-from datetime import datetime
+from pathlib import Path
+
 
 # ==========================================================
 # AgroGuardian AI - Database Setup
 # Challenge Sompo Seguros
-# Sprint 2 - Engenharia de Dados
+# Sprint 3 - Integração
 # ==========================================================
 
-# Cria a pasta database caso não exista
-os.makedirs("database", exist_ok=True)
+# ==========================================================
+# Caminhos do projeto
+# ==========================================================
 
-# Caminhos dos arquivos
-DATABASE_PATH = "database/agroguardian.db"
-DATASET_PATH = "data/dataset_sompo.csv"
+# src/database_setup.py
+# parent      → src/
+# parent.parent → raiz do projeto
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# Pasta do banco
+DATABASE_DIRECTORY = PROJECT_ROOT / "database"
+
+# Cria a pasta caso não exista
+DATABASE_DIRECTORY.mkdir(
+    parents=True,
+    exist_ok=True
+)
+
+# Caminho do banco
+DATABASE_PATH = DATABASE_DIRECTORY / "agroguardian.db"
+
 
 # ==========================================================
 # Conexão com banco
 # ==========================================================
 
-print("🔌 Conectando ao banco...")
+def get_connection():
+    """
+    Cria e retorna uma conexão com o banco SQLite.
+    """
+    return sqlite3.connect(DATABASE_PATH)
 
-conn = sqlite3.connect(DATABASE_PATH)
-cursor = conn.cursor()
-
-print(" Banco conectado com sucesso!")
-
-# ==========================================================
-# Criação da tabela
-# ==========================================================
-
-cursor.execute("""
-CREATE TABLE IF NOT EXISTS sensors (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    umidade REAL,
-    inclinacao REAL,
-    distancia_agua REAL,
-    chuva REAL,
-    solo TEXT,
-    operacao TEXT,
-    historico INTEGER,
-    risco TEXT,
-    data_registro TIMESTAMP
-)
-""")
-
-print(" Tabela criada/verificada!")
 
 # ==========================================================
-# Leitura do dataset
+# Criação das tabelas
 # ==========================================================
 
-df = pd.read_csv(DATASET_PATH)
+def create_tables():
+    """
+    Cria as tabelas necessárias para o projeto.
+    """
 
-print(f" Dataset carregado: {len(df)} registros")
+    conn = get_connection()
 
-# Adiciona timestamp de inserção
-df["data_registro"] = datetime.now()
+    try:
+        cursor = conn.cursor()
+
+        # --------------------------------------------------
+        # Tabela da Sprint 2
+        # --------------------------------------------------
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS sensors (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                umidade REAL,
+                inclinacao REAL,
+                distancia_agua REAL,
+                chuva REAL,
+                solo TEXT,
+                operacao TEXT,
+                historico INTEGER,
+                risco TEXT,
+                data_registro TIMESTAMP
+            )
+        """)
+
+        # --------------------------------------------------
+        # Tabela da Sprint 3
+        # --------------------------------------------------
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS sensor_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+                soil_moisture REAL NOT NULL,
+                pitch REAL NOT NULL,
+                roll REAL NOT NULL,
+                water_distance REAL NOT NULL,
+                precipitation_mm REAL NOT NULL,
+
+                soil_risk TEXT NOT NULL,
+                pitch_risk TEXT NOT NULL,
+                roll_risk TEXT NOT NULL,
+                water_risk TEXT NOT NULL,
+                precipitation_risk TEXT NOT NULL,
+
+                sensor_operational_risk TEXT NOT NULL,
+                operational_risk TEXT NOT NULL,
+
+                predicted_risk TEXT NOT NULL,
+                predictive_risk_score REAL NOT NULL,
+
+                created_at TIMESTAMP
+                    DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        conn.commit()
+
+        print("\n Banco conectado com sucesso!")
+        print(" Tabelas verificadas/criadas com sucesso!")
+        print(f" Banco: {DATABASE_PATH}")
+
+    except Exception as error:
+
+        conn.rollback()
+
+        print(
+            f"\n❌ Erro ao configurar o banco: {error}"
+        )
+
+        raise
+
+    finally:
+        conn.close()
+
 
 # ==========================================================
-# Inserção dos dados
+# Execução
 # ==========================================================
 
-df.to_sql(
-    "sensors",
-    conn,
-    if_exists="append",
-    index=False
-)
+if __name__ == "__main__":
 
-print(" Dados inseridos com sucesso!")
+    create_tables()
 
-# ==========================================================
-# Consulta de validação
-# ==========================================================
-
-print("\n Primeiros registros:")
-
-query = """
-SELECT *
-FROM sensors
-LIMIT 5
-"""
-
-result = pd.read_sql(query, conn)
-
-print(result)
-
-# ==========================================================
-# Estatísticas de risco
-# ==========================================================
-
-print("\n Distribuição dos riscos:")
-
-query_risk = """
-SELECT
-    risco,
-    COUNT(*) AS quantidade
-FROM sensors
-GROUP BY risco
-ORDER BY quantidade DESC
-"""
-
-risk_stats = pd.read_sql(query_risk, conn)
-
-print(risk_stats)
-
-# ==========================================================
-# Total de registros
-# ==========================================================
-
-query_total = """
-SELECT COUNT(*) AS total_registros
-FROM sensors
-"""
-
-total = pd.read_sql(query_total, conn)
-
-print("\n Total armazenado no banco:")
-print(total)
-
-# ==========================================================
-# Finalização
-# ==========================================================
-
-conn.commit()
-conn.close()
-
-print(f"\n Banco salvo em: {DATABASE_PATH}")
-print(" Processo finalizado com sucesso!")
+    print(
+        "\n Setup do banco finalizado com sucesso!"
+    )
