@@ -14,6 +14,11 @@ from sensors.sensor_data_service import (
     save_sensor_readings
 )
 
+# NOVO: persistência no banco de dados
+from database.sensor_repository import (
+    save_sensor_record
+)
+
 
 PROJECT_ROOT = (
     Path(__file__)
@@ -58,6 +63,9 @@ def show_sensor_readings() -> None:
     Realiza uma leitura do ESP32, complementa os dados
     com informações climáticas, calcula o risco operacional
     e executa a previsão do modelo de Machine Learning.
+
+    Após a previsão, o snapshot completo é salvo no banco
+    de dados.
     """
 
     print(
@@ -91,16 +99,25 @@ def show_sensor_readings() -> None:
     # ======================================================
     # Persistência do snapshot completo
     # ======================================================
-
-    # A leitura somente é salva depois que todas as
-    # informações foram consolidadas:
+    #
+    # Neste momento todos os dados necessários já foram
+    # consolidados:
     #
     # - sensores;
     # - clima;
     # - riscos determinísticos;
     # - previsão de Machine Learning;
-    # - probabilidades das classes.
+    # - score preditivo;
+    #
+    # risk_probabilities continua apenas em memória e não
+    # é persistido na tabela sensor_readings.
+    # ======================================================
 
+    save_sensor_record(
+        readings
+    )
+
+    # Mantém também o salvamento local já existente.
     save_sensor_readings(
         readings
     )
@@ -304,7 +321,7 @@ def start_menu() -> None:
         )
 
         print(
-            "4 - Popular Banco de Dados"
+            "4 - Preparar Banco de Dados"
         )
 
         print(
@@ -413,3 +430,4 @@ def start_menu() -> None:
             )
 
             print(error)
+

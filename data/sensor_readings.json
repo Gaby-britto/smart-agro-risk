@@ -1,22 +1,22 @@
 {
-    "soil_moisture": 15.9,
-    "pitch": -28.0,
-    "roll": 35.0,
-    "water_distance": 621.0,
+    "soil_moisture": 0.0,
+    "pitch": 0.0,
+    "roll": 0.0,
+    "water_distance": 1000.0,
     "soil_risk": "LOW",
-    "pitch_risk": "CRITICAL",
-    "roll_risk": "CRITICAL",
+    "pitch_risk": "LOW",
+    "roll_risk": "LOW",
     "water_risk": "LOW",
-    "sensor_operational_risk": "CRITICAL",
-    "precipitation_mm": 20.0,
-    "precipitation_risk": "MEDIUM",
-    "operational_risk": "CRITICAL",
-    "predicted_risk": "CRITICAL",
-    "predictive_risk_score": 87.17,
+    "sensor_operational_risk": "LOW",
+    "precipitation_mm": 0.0,
+    "precipitation_risk": "LOW",
+    "operational_risk": "LOW",
+    "predicted_risk": "LOW",
+    "predictive_risk_score": 6.83,
     "risk_probabilities": {
-        "CRITICAL": 0.645,
-        "HIGH": 0.325,
-        "LOW": 0.0,
-        "MEDIUM": 0.03
+        "CRITICAL": 0.015,
+        "HIGH": 0.01,
+        "LOW": 0.835,
+        "MEDIUM": 0.14
     }
 }

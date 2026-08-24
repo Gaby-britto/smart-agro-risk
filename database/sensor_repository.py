@@ -1,3 +1,6 @@
+from src.database_setup import get_connection
+
+
 # ==========================================================
 # Campos persistidos no banco
 # ==========================================================
@@ -8,37 +11,26 @@ PERSISTED_FIELDS = [
     "roll",
     "water_distance",
     "precipitation_mm",
-
     "soil_risk",
     "pitch_risk",
     "roll_risk",
     "water_risk",
     "precipitation_risk",
-
     "sensor_operational_risk",
     "operational_risk",
-
     "predicted_risk",
     "predictive_risk_score"
 ]
 
 
 # ==========================================================
-# Preparação dos dados para persistência
+# Preparação dos dados
 # ==========================================================
 
-def prepare_sensor_record(
-    readings: dict
-) -> dict:
+def prepare_sensor_record(readings: dict) -> dict:
     """
-    Prepara o snapshot operacional para persistência.
-
-    Somente os campos definidos em PERSISTED_FIELDS são
-    enviados ao banco.
-
-    Informações utilizadas apenas durante a execução da
-    aplicação, como risk_probabilities, permanecem fora
-    da estrutura persistida.
+    Prepara e valida o snapshot operacional
+    antes da persistência.
     """
 
     missing_fields = [
@@ -51,9 +43,7 @@ def prepare_sensor_record(
         raise ValueError(
             "Snapshot incompleto para persistência. "
             "Campos ausentes: "
-            + ", ".join(
-                missing_fields
-            )
+            + ", ".join(missing_fields)
         )
 
     return {
@@ -66,42 +56,80 @@ def prepare_sensor_record(
 # Persistência
 # ==========================================================
 
-def save_sensor_record(
-    readings: dict
-) -> None:
+def save_sensor_record(readings: dict) -> None:
     """
-    Persiste o snapshot operacional no banco de dados.
-
-    A implementação da conexão e da inserção será realizada
-    posteriormente.
-
-    Neste momento, a função já prepara e valida a estrutura
-    que será enviada ao banco.
+    Persiste o snapshot operacional completo
+    na tabela sensor_readings.
     """
 
-    record = prepare_sensor_record(
-        readings
-    )
+    record = prepare_sensor_record(readings)
 
-    # ======================================================
-    # Integração futura com banco de dados
-    # ======================================================
+    connection = get_connection()
 
-    # Exemplo conceitual:
-    #
-    # connection = get_database_connection()
-    #
-    # repository.insert(
-    #     connection,
-    #     record
-    # )
-    #
-    # connection.commit()
+    try:
 
-    print(
-        "\nRegistro preparado para persistência."
-    )
+        cursor = connection.cursor()
 
-    print(
-        record
-    )
+        cursor.execute("""
+            INSERT INTO sensor_readings (
+                soil_moisture,
+                pitch,
+                roll,
+                water_distance,
+                precipitation_mm,
+
+                soil_risk,
+                pitch_risk,
+                roll_risk,
+                water_risk,
+                precipitation_risk,
+
+                sensor_operational_risk,
+                operational_risk,
+
+                predicted_risk,
+                predictive_risk_score
+            )
+            VALUES (?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?,
+                    ?, ?,
+                    ?, ?)
+        """, (
+            record["soil_moisture"],
+            record["pitch"],
+            record["roll"],
+            record["water_distance"],
+            record["precipitation_mm"],
+
+            record["soil_risk"],
+            record["pitch_risk"],
+            record["roll_risk"],
+            record["water_risk"],
+            record["precipitation_risk"],
+
+            record["sensor_operational_risk"],
+            record["operational_risk"],
+
+            record["predicted_risk"],
+            record["predictive_risk_score"]
+        ))
+
+        connection.commit()
+
+        print(
+            "\n✅ Registro salvo no banco com sucesso!"
+        )
+
+    except Exception as error:
+
+        connection.rollback()
+
+        print(
+            f"\n❌ Erro ao salvar registro: {error}"
+        )
+
+        raise
+
+    finally:
+
+        connection.close()
