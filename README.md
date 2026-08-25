@@ -854,7 +854,7 @@ Nesta etapa, o foco principal foi transformar os componentes anteriormente desen
 
 #  🎥 Apresentação em Vídeo
 
-> O link para o vídeo de demonstração da Sprint 3 será adicionado após a gravação da apresentação do fluxo integrado de ponta a ponta.
+https://youtu.be/SjJn_Q_CT3Q
 
 ---
 
