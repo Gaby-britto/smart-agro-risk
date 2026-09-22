@@ -1,6 +1,6 @@
 """
 Teste de integração para a etapa de limpeza de dados utilizada por
-src/model.py antes do treinamento (item 3 do plano da Sprint 4).
+src/model.py antes do treinamento.
 
 Em vez de importar src/model.py diretamente - que é um script que
 executa o treinamento completo do RandomForest assim que é

@@ -1,6 +1,5 @@
 """
-Teste de integração de ponta a ponta (item "fluxo reproduzível" dos
-requisitos técnicos da Sprint 4).
+Teste de integração de ponta a ponta.
 
 Simula uma leitura completa do sistema sem depender de hardware
 real (ESP32/Wokwi) nem da API climática externa:

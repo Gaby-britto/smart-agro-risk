@@ -23,8 +23,7 @@ logger = get_logger()
 # ==========================================================
 
 # SERIAL_URL, SERIAL_BAUD_RATE e SERIAL_TIMEOUT são lidos de
-# variáveis de ambiente por src/config.py (com os mesmos valores
-# padrão utilizados nas Sprints anteriores), permitindo customizar
+# variáveis de ambiente por src/config.py, permitindo customizar
 # a comunicação Serial sem alterar o código-fonte.
 
 

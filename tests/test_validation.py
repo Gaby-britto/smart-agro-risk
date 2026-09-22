@@ -2,9 +2,7 @@
 Testes unitários para src/validation.py.
 
 Cobrem a validação/ajuste de valores numéricos individuais, a
-validação de rótulos de risco e a limpeza de DataFrames (item 3 do
-plano da Sprint 4: tratamento de missing values, duplicidades e
-dados inconsistentes).
+validação de rótulos de risco e a limpeza de DataFrames.
 
 Assim como em test_risk_service.py, casos que exercitam a mesma
 função e a mesma lógica de decisão - variando apenas o valor de

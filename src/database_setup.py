@@ -9,7 +9,6 @@ from exceptions import DatabaseError
 # ==========================================================
 # AgroGuardian AI - Database Setup
 # Challenge Sompo Seguros
-# Sprint 4 - Consolidação do MVP
 # ==========================================================
 
 # ==========================================================
@@ -18,7 +17,6 @@ from exceptions import DatabaseError
 
 # O caminho do banco é resolvido por src/config.py a partir da
 # variável de ambiente AGROGUARDIAN_DB_PATH (ver .env.example),
-# com o mesmo valor padrão utilizado nas Sprints anteriores.
 DATABASE_DIRECTORY = DATABASE_PATH.parent
 
 # Cria a pasta caso não exista.

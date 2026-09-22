@@ -5,7 +5,7 @@ Focam na função pura ``parse_line``, responsável por interpretar as
 mensagens enviadas pelo ESP32 via Serial. Nenhuma conexão Serial
 real é aberta nestes testes.
 
-Cobrem especificamente a correção aplicada na Sprint 4: ``float()``
+Cobrem especificamente a correção: ``float()``
 aceita silenciosamente os literais "nan" e "inf"/"-inf", o que antes
 permitia que uma leitura corrompida do sensor se propagasse pelo
 sistema (e quebrasse, por exemplo, as comparações numéricas das

@@ -5,8 +5,7 @@ src/ml/prediction_service.py.
 Não dependem do modelo real do projeto (models/operational_risk_model.joblib):
 um pequeno pipeline scikit-learn é treinado em memória e salvo em um
 diretório temporário, apenas para exercitar a integração com o
-código de previsão. Isso torna os testes rápidos e independentes de
-qualquer artefato específico de uma Sprint.
+código de previsão.
 """
 
 import unittest
