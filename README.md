@@ -7,6 +7,7 @@
 - [ Sprint 1](#sprint-1)
 - [ Sprint 2](#sprint-2)
 - [ Sprint 3](#sprint-3)
+- [ Sprint 4](#sprint-4)
 
 ---
 
@@ -850,7 +851,133 @@ Nesta etapa, o foco principal foi transformar os componentes anteriormente desen
 
 ---
 
+#  Sprint 4
 
+##  Objetivo
+
+A Sprint 4 encerra o Challenge Sompo Seguros consolidando o protótipo integrado da Sprint 3 em um **MVP completo, estável e validado**. O foco não foi adicionar novas funcionalidades, e sim refinar o que já existia: organizar a arquitetura, tratar exceções e dados inconsistentes, validar a integração entre os componentes, reforçar a segurança e a rastreabilidade, e comprovar tudo isso com testes automatizados e um diagrama de arquitetura final.
+
+##  Refinamento do Código e da Arquitetura
+
+Três módulos novos foram adicionados a `src/` para organizar responsabilidades que antes estavam espalhadas ou implícitas no restante do código:
+
+- **`src/exceptions.py`** - hierarquia de exceções da aplicação (`AgroGuardianError`, `DataValidationError`, `SensorReadingError`, `DatabaseError`, `ModelPredictionError`), utilizada para substituir tracebacks genéricos por mensagens específicas no menu e no dashboard;
+- **`src/validation.py`** - validação de leituras individuais (limites físicos plausíveis de cada sensor, enum de risco `LOW/MEDIUM/HIGH/CRITICAL`) e limpeza de DataFrames em lote (duplicidades, valores ausentes e inconsistentes);
+- **`src/config.py`** - leitura centralizada de variáveis de ambiente (arquivo `.env`), com valores padrão idênticos aos utilizados nas Sprints anteriores.
+
+##  Engenharia de Dados e Modelo
+
+O tratamento de **missing values, duplicidades e dados inconsistentes** (item central desta Sprint) foi revisado em toda a extensão do pipeline:
+
+- `sensors/serial_sensor_reader.parse_line` passou a rejeitar explicitamente valores `NaN`/infinitos - antes aceitos silenciosamente por `float("nan")` - que poderiam corromper as regras de risco;
+- `weather_data_service.get_precipitation_mm` passou a validar que a precipitação retornada pela API é finita, não negativa e fisicamente plausível, com fallback seguro (`0.0 mm`) em caso de falha;
+- `src/model.py` aplica `clean_dataframe()` antes do treinamento: remove linhas duplicadas, converte valores não numéricos em ausentes (tratados pelo `SimpleImputer` já existente no pipeline) e descarta registros com rótulo de risco inválido, imprimindo um relatório de limpeza;
+- `ml/prediction_service.predict_dataframe` aplica a mesma limpeza a arquivos CSV enviados pelo dashboard, evitando que um arquivo externo malformado derrube a aplicação;
+- `database/sensor_repository.prepare_sensor_record` valida e ajusta (quando necessário) cada snapshot antes de persisti-lo, impedindo que um valor fora do intervalo esperado ou um rótulo de risco desconhecido chegue ao banco de dados.
+
+Em todos os casos, um valor numérico fora do intervalo plausível é ajustado (clipado) e registrado no log em vez de interromper o fluxo - já um dado estruturalmente inválido (não numérico, ausente ou um rótulo de risco desconhecido) é rejeitado com uma mensagem clara, exibida ao usuário.
+
+##  Validação da Integração
+
+O fluxo de ponta a ponta (sensores → clima → risco → Machine Learning → banco de dados) é exercitado de forma automatizada e determinística pelos testes de integração descritos abaixo, sem depender de hardware real ou da API climática externa - o que permite validar a integração de forma reproduzível em qualquer ambiente.
+
+##  Segurança e Rastreabilidade
+
+- **Variáveis de ambiente:** o arquivo `.env` (já protegido pelo `.gitignore`) passou a ser efetivamente utilizado através de `src/config.py` e da biblioteca `python-dotenv`, para o caminho do banco de dados, as coordenadas da API climática e os parâmetros da comunicação Serial. O arquivo `.env.example` documenta todas as variáveis suportadas;
+- **Controle de acesso ao banco:** o arquivo SQLite (`database/agroguardian.db`) teve sua permissão restrita à leitura/escrita apenas pelo usuário do processo (`chmod 600`) e passou a ser criado com `PRAGMA foreign_keys = ON`;
+- **Higiene do repositório:** o arquivo `database/agroguardian.db` - que contém dados operacionais gerados em tempo de execução - foi removido do versionamento (`git rm --cached`) e adicionado ao `.gitignore`, já que um banco de dados não deve ser versionado junto ao código-fonte;
+- **Consultas parametrizadas:** todo o acesso ao banco de dados já utilizava (e continua utilizando) *placeholders* (`?`) nas consultas SQL, prevenindo injeção de SQL;
+- **Rastreabilidade:** todas as camadas novas (`validation.py`, `config.py`, além dos módulos já existentes) registram no log (`logs/app.log`) os ajustes, descartes e erros ocorridos durante o processamento, sustentando a auditoria e a explicabilidade do score de risco.
+
+##  Testes Automatizados
+
+Uma suíte de testes foi criada na pasta `tests/`, cobrindo tanto testes unitários quanto de integração:
+
+```text
+tests/
+├── test_risk_service.py                    (unitário)
+├── test_validation.py                       (unitário)
+├── test_serial_sensor_reader.py             (unitário)
+├── test_prediction_service.py               (unitário)
+├── test_config.py                           (unitário)
+├── test_database.py                         (integração - SQLite temporário)
+├── test_dataset_cleaning_integration.py     (integração - limpeza de dataset)
+└── test_end_to_end_pipeline.py              (integração - fluxo ponta a ponta)
+```
+
+A suíte foi escrita com `unittest` (biblioteca padrão do Python), sem exigir nenhuma dependência adicional, e é executada com:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Caso o ambiente já possua o `pytest` instalado (ver `requirements-dev.txt`), ele também descobre e executa os mesmos testes normalmente:
+
+```bash
+pip install -r requirements-dev.txt
+pytest tests/ -v
+```
+
+Os testes de integração (`test_database.py`, `test_end_to_end_pipeline.py`) utilizam sempre um banco SQLite temporário e um modelo de Machine Learning de teste - **em nenhum momento o banco real (`database/agroguardian.db`) ou o modelo treinado do projeto são utilizados ou sobrescritos pelos testes**.
+
+##  Diagrama de Arquitetura Final
+
+O diagrama consolidado do fluxo de ponta a ponta (entrada → validação → banco → modelo → saída), já refletindo as mudanças desta Sprint, está documentado em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+##  Estrutura do Projeto (atualizada)
+
+```text
+agroguardian-ai/
+│
+├── dashboard/
+│   └── app.py
+│
+├── data/
+├── database/
+│   └── sensor_repository.py
+│
+├── docs/
+│   └── ARCHITECTURE.md          <- novo: diagrama de arquitetura final
+│
+├── logs/
+├── models/
+│
+├── src/
+│   ├── ml/
+│   ├── risk/
+│   ├── sensors/
+│   ├── weather/
+│   │
+│   ├── config.py                <- novo: configuração via .env
+│   ├── exceptions.py            <- novo: exceções da aplicação
+│   ├── validation.py            <- novo: validação e limpeza de dados
+│   │
+│   ├── database_setup.py
+│   ├── dataset_generator.py
+│   ├── logger.py
+│   ├── main.py
+│   ├── menu.py
+│   └── model.py
+│
+├── tests/                       <- novo: testes unitários e de integração
+│
+├── .env.example                 <- novo: variáveis de ambiente suportadas
+├── .gitignore
+├── requirements.txt
+├── requirements-dev.txt         <- novo: dependências de teste (opcional)
+└── README.md
+```
+
+##  Itens do Desafio Cobertos Nesta Sprint
+
+- Refinamento do código e da arquitetura, com tratamento de exceções;
+- Refinamento do acesso ao banco de dados e do pipeline de dados (missing values, duplicidades e inconsistências);
+- Validação da integração entre os componentes do fluxo de ponta a ponta;
+- Segurança e rastreabilidade consolidadas (variáveis de ambiente, controle de acesso ao banco, higiene do repositório);
+- Testes automatizados (unitários e de integração);
+- Diagrama de arquitetura final.
+
+---
 
 #  🎥 Apresentação em Vídeo
 

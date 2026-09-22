@@ -8,15 +8,15 @@
     "roll_risk": "LOW",
     "water_risk": "LOW",
     "sensor_operational_risk": "LOW",
-    "precipitation_mm": 0.0,
-    "precipitation_risk": "LOW",
-    "operational_risk": "LOW",
-    "predicted_risk": "LOW",
-    "predictive_risk_score": 6.83,
+    "precipitation_mm": 21.8,
+    "precipitation_risk": "MEDIUM",
+    "operational_risk": "MEDIUM",
+    "predicted_risk": "MEDIUM",
+    "predictive_risk_score": 40.83,
     "risk_probabilities": {
-        "CRITICAL": 0.015,
-        "HIGH": 0.01,
-        "LOW": 0.835,
-        "MEDIUM": 0.14
+        "CRITICAL": 0.045,
+        "HIGH": 0.145,
+        "LOW": 0.01,
+        "MEDIUM": 0.8
     }
 }

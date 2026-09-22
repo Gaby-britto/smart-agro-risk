@@ -1,0 +1,18 @@
+# Dependências opcionais para desenvolvimento e testes.
+#
+# A suíte em tests/ foi escrita com unittest (biblioteca padrão do
+# Python) e não exige nenhuma dependência extra para ser executada:
+#
+#   python -m unittest discover -s tests -v
+#
+# Caso o ambiente já possua o pytest instalado, ele também é capaz
+# de descobrir e executar os mesmos testes (inclusive com relatório
+# de cobertura via pytest-cov), pois pytest é compatível com classes
+# unittest.TestCase:
+#
+#   pip install -r requirements-dev.txt
+#   pytest tests/ -v
+#
+-r requirements.txt
+pytest
+pytest-cov

@@ -3,6 +3,12 @@ from pathlib import Path
 import joblib
 import pandas as pd
 
+from exceptions import DataValidationError, ModelPredictionError
+from logger import get_logger
+from validation import clamp_numeric_field, clean_dataframe
+
+logger = get_logger()
+
 
 # ==========================================================
 # Caminhos da aplicação
@@ -81,15 +87,22 @@ def load_model():
     """
 
     if not MODEL_PATH.exists():
-        raise FileNotFoundError(
+        raise ModelPredictionError(
             "Modelo de Machine Learning não encontrado. "
-            "Execute o treinamento antes de realizar "
-            "previsões."
+            "Execute o treinamento (opção '3 - Treinar Modelo' "
+            "no menu) antes de realizar previsões."
         )
 
-    return joblib.load(
-        MODEL_PATH
-    )
+    try:
+        return joblib.load(
+            MODEL_PATH
+        )
+
+    except Exception as error:
+
+        raise ModelPredictionError(
+            f"Não foi possível carregar o modelo treinado: {error}"
+        ) from error
 
 
 # ==========================================================
@@ -108,6 +121,12 @@ def prepare_prediction_data(
     Os riscos calculados pelas regras determinísticas não
     são utilizados como features para evitar vazamento de
     informação.
+
+    Cada valor é validado e ajustado (quando necessário) aos
+    limites fisicamente plausíveis definidos em
+    ``src/validation.py`` antes de alimentar o modelo, evitando
+    que uma leitura corrompida (por exemplo, um sensor com defeito
+    reportando um valor absurdo) produza uma previsão sem sentido.
     """
 
     missing_features = [
@@ -117,7 +136,7 @@ def prepare_prediction_data(
     ]
 
     if missing_features:
-        raise ValueError(
+        raise DataValidationError(
             "Dados insuficientes para previsão. "
             "Campos ausentes: "
             + ", ".join(
@@ -127,7 +146,10 @@ def prepare_prediction_data(
 
     prediction_data = {
         feature: [
-            readings[feature]
+            clamp_numeric_field(
+                feature,
+                readings[feature]
+            )
         ]
         for feature in MODEL_FEATURES
     }
@@ -455,7 +477,7 @@ def validate_prediction_dataframe(
     ]
 
     if missing_features:
-        raise ValueError(
+        raise DataValidationError(
             "Dataset incompatível com o modelo. "
             "Colunas ausentes: "
             + ", ".join(
@@ -469,8 +491,10 @@ def validate_prediction_dataframe(
 # ==========================================================
 
 def predict_dataframe(
-    dataframe: pd.DataFrame
-) -> pd.DataFrame:
+    dataframe: pd.DataFrame,
+    *,
+    return_report: bool = False
+):
     """
     Executa previsões de Machine Learning para todas
     as linhas de um DataFrame.
@@ -482,7 +506,10 @@ def predict_dataframe(
 
     DataFrame
         ↓
-    validação das features
+    validação das colunas obrigatórias
+        ↓
+    limpeza dos dados (duplicidades, valores ausentes,
+    inconsistências e fora de intervalo)
         ↓
     pipeline treinado
         ↓
@@ -493,15 +520,42 @@ def predict_dataframe(
     score preditivo
         ↓
     DataFrame enriquecido
+
+    Um arquivo CSV enviado pelo usuário pode conter linhas
+    duplicadas, valores ausentes ou inconsistentes (texto em uma
+    coluna numérica, valores fora do intervalo plausível, etc.).
+    Esses problemas são tratados por ``clean_dataframe`` em vez de
+    interromper o processamento com uma exceção.
+
+    Por padrão, retorna apenas o DataFrame enriquecido, mantendo
+    compatibilidade com o restante da aplicação (dashboard). Quando
+    ``return_report=True``, retorna a tupla
+    ``(dataframe_enriquecido, relatorio_de_limpeza)``.
     """
 
     # ------------------------------------------------------
-    # Validação
+    # Validação das colunas obrigatórias
     # ------------------------------------------------------
 
     validate_prediction_dataframe(
         dataframe
     )
+
+    # ------------------------------------------------------
+    # Limpeza dos dados
+    # ------------------------------------------------------
+
+    cleaned_dataframe, cleaning_report = clean_dataframe(
+        dataframe,
+        numeric_columns=MODEL_FEATURES,
+        required_columns=MODEL_FEATURES,
+    )
+
+    if cleaning_report["rows_out"] == 0:
+        raise DataValidationError(
+            "Nenhum registro válido restou após a limpeza dos "
+            "dados. Verifique o arquivo enviado."
+        )
 
     # ------------------------------------------------------
     # Cópia dos dados
@@ -511,7 +565,7 @@ def predict_dataframe(
     # diretamente o DataFrame recebido pela aplicação.
 
     enriched_dataframe = (
-        dataframe.copy()
+        cleaned_dataframe.copy()
     )
 
     # ------------------------------------------------------
@@ -601,5 +655,8 @@ def predict_dataframe(
             axis=1
         )
     )
+
+    if return_report:
+        return enriched_dataframe, cleaning_report
 
     return enriched_dataframe

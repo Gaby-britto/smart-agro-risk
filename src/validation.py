@@ -1,0 +1,391 @@
+# ==========================================================
+# AgroGuardian AI - Validação e limpeza de dados
+# Sprint 4 - Consolidação do MVP
+# ==========================================================
+
+"""
+Camada de validação e limpeza de dados do AgroGuardian AI.
+
+Centraliza as regras utilizadas para:
+
+- garantir que os valores numéricos recebidos dos sensores, da API
+  climática ou de arquivos externos estejam dentro de limites
+  fisicamente plausíveis;
+- padronizar o tratamento de valores ausentes, duplicados e
+  inconsistentes antes que os dados alimentem o modelo de Machine
+  Learning ou sejam persistidos no banco de dados;
+- impedir que uma leitura corrompida derrube a aplicação,
+  substituindo falhas silenciosas ou tracebacks genéricos por
+  mensagens claras e por um registro no log (ver logger.py).
+
+Este módulo é utilizado por:
+
+- ``database/sensor_repository.py``, antes de persistir um
+  snapshot operacional;
+- ``src/model.py``, antes do treinamento do modelo;
+- ``src/ml/prediction_service.py``, antes de previsões em lote
+  (upload de CSV pelo dashboard).
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Iterable
+
+import pandas as pd
+
+from exceptions import DataValidationError
+from logger import get_logger
+
+logger = get_logger()
+
+
+# ==========================================================
+# Valores de risco válidos
+# ==========================================================
+
+# Qualquer campo de risco calculado pelas regras determinísticas,
+# pelo ESP32 ou pelo modelo de Machine Learning deve pertencer a
+# este conjunto. Um valor fora dele indica dado corrompido ou
+# incompatibilidade de versão entre os componentes do sistema.
+VALID_RISK_LEVELS = frozenset({"LOW", "MEDIUM", "HIGH", "CRITICAL"})
+
+# Campos que representam uma classificação de risco (texto).
+RISK_FIELDS = (
+    "soil_risk",
+    "pitch_risk",
+    "roll_risk",
+    "water_risk",
+    "precipitation_risk",
+    "sensor_operational_risk",
+    "operational_risk",
+    "predicted_risk",
+)
+
+# ==========================================================
+# Limites fisicamente plausíveis das variáveis primárias
+# ==========================================================
+
+# Utilizados tanto para leituras individuais (ESP32) quanto para
+# arquivos em lote (dataset de treino ou upload no dashboard).
+#
+# Um valor fora desses limites não significa necessariamente um
+# erro de programação: pode ser ruído do sensor, uma falha pontual
+# de leitura ou um registro digitado manualmente de forma
+# incorreta. Por isso ele não derruba a aplicação: é ajustado
+# (clipado) para o limite mais próximo e o ocorrido é registrado
+# no log para auditoria.
+NUMERIC_FIELD_RANGES: dict[str, tuple[float, float]] = {
+    "soil_moisture": (0.0, 100.0),        # % de umidade do solo
+    "pitch": (-90.0, 90.0),                # graus
+    "roll": (-90.0, 90.0),                 # graus
+    "water_distance": (0.0, 2000.0),       # metros
+    "precipitation_mm": (0.0, 500.0),      # milímetros acumulados
+}
+
+
+# ==========================================================
+# Validação de valores individuais
+# ==========================================================
+
+def validate_risk_label(field_name: str, value: str) -> str:
+    """
+    Garante que um campo de risco contenha um valor conhecido.
+
+    Levanta ``DataValidationError`` caso contrário, pois não existe
+    uma forma segura de "corrigir" uma classificação de risco
+    desconhecida - ao contrário de um valor numérico fora de
+    intervalo, que pode ser ajustado aos limites esperados.
+    """
+
+    if not isinstance(value, str) or value.upper() not in VALID_RISK_LEVELS:
+        raise DataValidationError(
+            f"Valor de risco inválido para '{field_name}': {value!r}. "
+            f"Esperado um dos seguintes: {sorted(VALID_RISK_LEVELS)}."
+        )
+
+    return value.upper()
+
+
+def clamp_numeric_field(
+    field_name: str,
+    value,
+    *,
+    ranges: dict[str, tuple[float, float]] | None = None,
+) -> float:
+    """
+    Converte e valida um único valor numérico de sensor.
+
+    - valores não numéricos (None, texto inválido) levantam
+      ``DataValidationError``, pois representam uma falha
+      estrutural na leitura;
+    - valores NaN/infinitos são tratados da mesma forma, já que
+      indicam corrupção do dado (por exemplo, ``float("nan")``
+      seria aceito silenciosamente por um simples ``float(valor)``);
+    - valores numéricos fora do intervalo fisicamente plausível são
+      ajustados (clipados) ao limite mais próximo, e o ocorrido é
+      registrado no log - a leitura continua sendo processada em
+      vez de interromper o fluxo da aplicação.
+    """
+
+    ranges = NUMERIC_FIELD_RANGES if ranges is None else ranges
+
+    try:
+        numeric_value = float(value)
+    except (TypeError, ValueError) as error:
+        raise DataValidationError(
+            f"Valor não numérico recebido para '{field_name}': {value!r}."
+        ) from error
+
+    if not math.isfinite(numeric_value):
+        raise DataValidationError(
+            f"Valor inválido (NaN/infinito) recebido para '{field_name}': "
+            f"{value!r}."
+        )
+
+    bounds = ranges.get(field_name)
+
+    if bounds is not None:
+        lower, upper = bounds
+
+        if numeric_value < lower or numeric_value > upper:
+            clamped_value = min(max(numeric_value, lower), upper)
+
+            logger.warning(
+                "Valor fora do intervalo esperado para '%s': %s "
+                "(esperado entre %s e %s). Ajustado para %s.",
+                field_name,
+                numeric_value,
+                lower,
+                upper,
+                clamped_value,
+            )
+
+            return clamped_value
+
+    return numeric_value
+
+
+def validate_sensor_reading(readings: dict) -> dict:
+    """
+    Valida e normaliza um snapshot operacional completo antes de
+    ele ser persistido no banco de dados.
+
+    Retorna uma cópia do dicionário original com os valores
+    numéricos ajustados aos limites plausíveis e os campos de risco
+    normalizados em maiúsculas. Não modifica o dicionário recebido.
+    """
+
+    sanitized = dict(readings)
+
+    for field_name in NUMERIC_FIELD_RANGES:
+        if field_name in sanitized:
+            sanitized[field_name] = clamp_numeric_field(
+                field_name,
+                sanitized[field_name],
+            )
+
+    for field_name in RISK_FIELDS:
+        if field_name in sanitized:
+            sanitized[field_name] = validate_risk_label(
+                field_name,
+                sanitized[field_name],
+            )
+
+    return sanitized
+
+
+# ==========================================================
+# Limpeza de DataFrames (dataset de treino / upload em lote)
+# ==========================================================
+
+def clean_dataframe(
+    dataframe: pd.DataFrame,
+    *,
+    numeric_columns: Iterable[str],
+    required_columns: Iterable[str] | None = None,
+    ranges: dict[str, tuple[float, float]] | None = None,
+    drop_rows_missing_all: bool = True,
+) -> tuple[pd.DataFrame, dict]:
+    """
+    Limpa um DataFrame antes do treinamento do modelo ou de uma
+    previsão em lote, tratando duplicidades, valores ausentes e
+    dados inconsistentes.
+
+    Etapas realizadas:
+
+    1. valida se todas as colunas obrigatórias estão presentes;
+    2. remove linhas totalmente duplicadas;
+    3. converte cada coluna numérica com ``pd.to_numeric`` -
+       valores que não podem ser convertidos (texto inválido, por
+       exemplo) tornam-se ausentes (NaN) em vez de quebrar o
+       processamento; o pipeline de Machine Learning já trata
+       valores ausentes através de um ``SimpleImputer``;
+    4. ajusta (clipa) valores numéricos fora do intervalo
+       fisicamente plausível definido em ``NUMERIC_FIELD_RANGES``;
+    5. descarta linhas cujas colunas numéricas obrigatórias estejam
+       *todas* ausentes, pois não há nenhuma informação real para
+       processar (a imputação por mediana apenas mascararia uma
+       linha totalmente vazia).
+
+    Retorna uma tupla ``(dataframe_limpo, relatorio)``, em que
+    ``relatorio`` resume as ações realizadas e pode ser exibido no
+    menu, no dashboard ou registrado no log para rastreabilidade.
+    """
+
+    ranges = NUMERIC_FIELD_RANGES if ranges is None else ranges
+    numeric_columns = list(numeric_columns)
+    required_columns = list(required_columns) if required_columns is not None else list(numeric_columns)
+
+    report: dict = {
+        "rows_in": int(len(dataframe)),
+        "missing_columns": [],
+        "duplicates_removed": 0,
+        "non_numeric_coerced": {},
+        "out_of_range_clipped": {},
+        "rows_dropped_all_missing": 0,
+        "rows_out": 0,
+    }
+
+    missing_columns = [
+        column
+        for column in required_columns
+        if column not in dataframe.columns
+    ]
+
+    if missing_columns:
+        report["missing_columns"] = missing_columns
+
+        raise DataValidationError(
+            "Dataset incompatível: colunas obrigatórias ausentes: "
+            + ", ".join(missing_columns)
+        )
+
+    cleaned = dataframe.copy()
+
+    # ------------------------------------------------------
+    # Duplicidades
+    # ------------------------------------------------------
+
+    duplicate_mask = cleaned.duplicated()
+    duplicates_found = int(duplicate_mask.sum())
+
+    if duplicates_found:
+        cleaned = cleaned.loc[~duplicate_mask].reset_index(drop=True)
+        report["duplicates_removed"] = duplicates_found
+
+        logger.warning(
+            "%s linha(s) duplicada(s) removida(s) do dataset.",
+            duplicates_found,
+        )
+
+    # ------------------------------------------------------
+    # Coerção numérica e intervalos plausíveis
+    # ------------------------------------------------------
+
+    for column in numeric_columns:
+
+        original_na_count = int(cleaned[column].isna().sum())
+        coerced = pd.to_numeric(cleaned[column], errors="coerce")
+        newly_invalid = int(coerced.isna().sum()) - original_na_count
+
+        if newly_invalid > 0:
+            report["non_numeric_coerced"][column] = newly_invalid
+
+            logger.warning(
+                "%s valor(es) não numérico(s) na coluna '%s' "
+                "convertido(s) para ausente (NaN).",
+                newly_invalid,
+                column,
+            )
+
+        cleaned[column] = coerced
+
+        bounds = ranges.get(column)
+
+        if bounds is not None:
+            lower, upper = bounds
+
+            out_of_range_mask = cleaned[column].notna() & (
+                (cleaned[column] < lower) | (cleaned[column] > upper)
+            )
+
+            out_of_range_count = int(out_of_range_mask.sum())
+
+            if out_of_range_count:
+                cleaned.loc[out_of_range_mask, column] = cleaned.loc[
+                    out_of_range_mask, column
+                ].clip(lower=lower, upper=upper)
+
+                report["out_of_range_clipped"][column] = out_of_range_count
+
+                logger.warning(
+                    "%s valor(es) fora do intervalo esperado na coluna "
+                    "'%s' foram ajustados para os limites (%s a %s).",
+                    out_of_range_count,
+                    column,
+                    lower,
+                    upper,
+                )
+
+    # ------------------------------------------------------
+    # Linhas totalmente vazias
+    # ------------------------------------------------------
+
+    if drop_rows_missing_all and numeric_columns:
+        all_missing_mask = cleaned[numeric_columns].isna().all(axis=1)
+        dropped_count = int(all_missing_mask.sum())
+
+        if dropped_count:
+            cleaned = cleaned.loc[~all_missing_mask].reset_index(drop=True)
+            report["rows_dropped_all_missing"] = dropped_count
+
+            logger.warning(
+                "%s linha(s) descartada(s) por não conter nenhum valor "
+                "numérico válido nas colunas obrigatórias.",
+                dropped_count,
+            )
+
+    report["rows_out"] = int(len(cleaned))
+
+    return cleaned, report
+
+
+def format_cleaning_report(report: dict) -> str:
+    """
+    Formata o relatório de limpeza retornado por
+    ``clean_dataframe`` em um texto legível, para exibição no menu
+    ou no dashboard.
+    """
+
+    lines = [
+        f"Registros recebidos: {report['rows_in']}",
+        f"Registros após limpeza: {report['rows_out']}",
+    ]
+
+    if report["duplicates_removed"]:
+        lines.append(
+            f"Duplicidades removidas: {report['duplicates_removed']}"
+        )
+
+    if report["non_numeric_coerced"]:
+        for column, count in report["non_numeric_coerced"].items():
+            lines.append(
+                f"Valores não numéricos em '{column}': {count} "
+                "(convertidos para ausente)"
+            )
+
+    if report["out_of_range_clipped"]:
+        for column, count in report["out_of_range_clipped"].items():
+            lines.append(
+                f"Valores fora do intervalo em '{column}': {count} "
+                "(ajustados aos limites)"
+            )
+
+    if report["rows_dropped_all_missing"]:
+        lines.append(
+            "Linhas descartadas (sem nenhum valor válido): "
+            f"{report['rows_dropped_all_missing']}"
+        )
+
+    return "\n".join(lines)

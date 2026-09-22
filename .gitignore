@@ -20,3 +20,16 @@ __pycache__/
 
 # Arquivos do sistema
 .DS_Store
+# Banco de dados local (contém telemetria/dados operacionais
+# gerados durante a execução - não deve ser versionado)
+database/*.db
+database/*.sqlite3
+
+# Testes / cobertura
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Ambientes virtuais
+.venv/
+venv/
