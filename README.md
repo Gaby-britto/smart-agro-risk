@@ -905,20 +905,7 @@ tests/
 └── test_end_to_end_pipeline.py              (integração - fluxo ponta a ponta)
 ```
 
-A suíte foi escrita com `unittest` (biblioteca padrão do Python), sem exigir nenhuma dependência adicional, e é executada com:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-Caso o ambiente já possua o `pytest` instalado (ver `requirements-dev.txt`), ele também descobre e executa os mesmos testes normalmente:
-
-```bash
-pip install -r requirements-dev.txt
-pytest tests/ -v
-```
-
-Os testes de integração (`test_database.py`, `test_end_to_end_pipeline.py`) utilizam sempre um banco SQLite temporário e um modelo de Machine Learning de teste - **em nenhum momento o banco real (`database/agroguardian.db`) ou o modelo treinado do projeto são utilizados ou sobrescritos pelos testes**.
+A descrição detalhada de cada um dos 50 testes (o que é verificado e por quê) está documentada em [`tests/README.md`](tests/README.md).
 
 ##  Diagrama de Arquitetura Final
 
@@ -964,7 +951,7 @@ agroguardian-ai/
 ├── .env.example                 <- novo: variáveis de ambiente suportadas
 ├── .gitignore
 ├── requirements.txt
-├── requirements-dev.txt         <- novo: dependências de teste (opcional)
+├── requirements-dev.txt         <- novo: dependências de teste
 └── README.md
 ```
 
