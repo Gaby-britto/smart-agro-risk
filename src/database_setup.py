@@ -1,44 +1,86 @@
+import os
 import sqlite3
-from pathlib import Path
+import stat
+
+from config import DATABASE_PATH
+from exceptions import DatabaseError
 
 
 # ==========================================================
 # AgroGuardian AI - Database Setup
 # Challenge Sompo Seguros
-# Sprint 3 - Integração
 # ==========================================================
 
 # ==========================================================
-# Caminhos do projeto
+# Caminhos do banco
 # ==========================================================
 
-# src/database_setup.py
-# parent      → src/
-# parent.parent → raiz do projeto
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# O caminho do banco é resolvido por src/config.py a partir da
+# variável de ambiente AGROGUARDIAN_DB_PATH (ver .env.example),
+DATABASE_DIRECTORY = DATABASE_PATH.parent
 
-# Pasta do banco
-DATABASE_DIRECTORY = PROJECT_ROOT / "database"
-
-# Cria a pasta caso não exista
+# Cria a pasta caso não exista.
 DATABASE_DIRECTORY.mkdir(
     parents=True,
     exist_ok=True
 )
 
-# Caminho do banco
-DATABASE_PATH = DATABASE_DIRECTORY / "agroguardian.db"
+
+# ==========================================================
+# Controle de acesso ao arquivo do banco
+# ==========================================================
+
+def _restrict_database_file_permissions() -> None:
+    """
+    Restringe a permissão do arquivo SQLite para leitura e
+    escrita apenas pelo usuário dono do processo.
+
+    Essa medida reduz o risco de outros usuários do mesmo sistema
+    lerem ou alterarem os dados operacionais persistidos. Não tem
+    efeito em sistemas de arquivos que não suportam permissões
+    POSIX (por exemplo, algumas configurações de Windows), caso em
+    que o ajuste é simplesmente ignorado.
+    """
+
+    if not DATABASE_PATH.exists():
+        return
+
+    try:
+        os.chmod(
+            DATABASE_PATH,
+            stat.S_IRUSR | stat.S_IWUSR
+        )
+
+    except (OSError, NotImplementedError):
+        # Sistema de arquivos sem suporte a permissões POSIX.
+        pass
 
 
 # ==========================================================
 # Conexão com banco
 # ==========================================================
 
-def get_connection():
+def get_connection() -> sqlite3.Connection:
     """
     Cria e retorna uma conexão com o banco SQLite.
+
+    Além de abrir a conexão, habilita a verificação de chaves
+    estrangeiras (desativada por padrão no SQLite) para reforçar a
+    integridade referencial do banco.
     """
-    return sqlite3.connect(DATABASE_PATH)
+
+    try:
+        connection = sqlite3.connect(DATABASE_PATH)
+        connection.execute("PRAGMA foreign_keys = ON")
+
+        return connection
+
+    except sqlite3.Error as error:
+
+        raise DatabaseError(
+            "Não foi possível conectar ao banco de dados "
+            f"({DATABASE_PATH}): {error}"
+        ) from error
 
 
 # ==========================================================
@@ -111,18 +153,20 @@ def create_tables():
         print(" Tabelas verificadas/criadas com sucesso!")
         print(f" Banco: {DATABASE_PATH}")
 
-    except Exception as error:
+    except sqlite3.Error as error:
 
         conn.rollback()
 
-        print(
-            f"\n❌ Erro ao configurar o banco: {error}"
-        )
-
-        raise
+        raise DatabaseError(
+            f"Erro ao configurar o banco: {error}"
+        ) from error
 
     finally:
         conn.close()
+
+    # A permissão só pode ser ajustada depois que o arquivo do
+    # banco efetivamente existe no disco.
+    _restrict_database_file_permissions()
 
 
 # ==========================================================
@@ -131,8 +175,15 @@ def create_tables():
 
 if __name__ == "__main__":
 
-    create_tables()
+    try:
+        create_tables()
 
-    print(
-        "\n Setup do banco finalizado com sucesso!"
-    )
+        print(
+            "\n Setup do banco finalizado com sucesso!"
+        )
+
+    except DatabaseError as error:
+
+        print(
+            f"\n❌ {error}"
+        )

@@ -1,5 +1,10 @@
+import math
+
 import serial
 
+from config import SERIAL_BAUD_RATE, SERIAL_TIMEOUT, SERIAL_URL
+from exceptions import SensorReadingError
+from logger import get_logger
 from weather.weather_data_service import (
     get_precipitation_mm
 )
@@ -10,18 +15,16 @@ from risk.risk_service import (
 )
 
 
+logger = get_logger()
+
+
 # ==========================================================
 # Configuração da comunicação Serial
 # ==========================================================
 
-# Endereço RFC2217 disponibilizado pelo Wokwi.
-SERIAL_URL = "rfc2217://localhost:4000"
-
-# Deve utilizar o mesmo baud rate configurado no ESP32.
-SERIAL_BAUD_RATE = 115200
-
-# Tempo máximo de espera por uma leitura da Serial.
-SERIAL_TIMEOUT = 5
+# SERIAL_URL, SERIAL_BAUD_RATE e SERIAL_TIMEOUT são lidos de
+# variáveis de ambiente por src/config.py, permitindo customizar
+# a comunicação Serial sem alterar o código-fonte.
 
 
 # ==========================================================
@@ -100,6 +103,12 @@ def parse_line(
     sensor_operational_risk=HIGH;
 
     A mensagem é recebida em uma única linha pela Serial.
+
+    Uma leitura é descartada (retorna ``None``) sempre que um
+    valor numérico não puder ser interpretado - incluindo os
+    casos especiais "nan" e "inf"/"-inf", que ``float()`` aceita
+    silenciosamente mas que representam uma leitura corrompida do
+    sensor e não devem ser propagados para o restante do sistema.
     """
 
     data = {}
@@ -134,12 +143,35 @@ def parse_line(
         if key in SENSOR_FIELDS:
 
             try:
-                data[key] = float(value)
+                numeric_value = float(value)
 
             except ValueError:
                 # Caso algum valor que deveria ser numérico
                 # seja inválido, descarta toda a leitura.
+                logger.warning(
+                    "Leitura Serial descartada: valor não numérico "
+                    "para '%s' (%r).",
+                    key,
+                    value,
+                )
                 return None
+
+            # float() aceita "nan" e "inf"/"-inf" sem levantar
+            # ValueError. Esses valores indicam uma leitura
+            # corrompida do sensor e são tratados como inválidos,
+            # descartando toda a leitura - do contrário, um NaN
+            # poderia se propagar silenciosamente pelas regras de
+            # risco e pelo modelo de Machine Learning.
+            if not math.isfinite(numeric_value):
+                logger.warning(
+                    "Leitura Serial descartada: valor não finito "
+                    "(NaN/infinito) para '%s' (%r).",
+                    key,
+                    value,
+                )
+                return None
+
+            data[key] = numeric_value
 
         # --------------------------------------------------
         # Classificações de risco
@@ -268,17 +300,40 @@ def read_sensor_data() -> dict:
     3. calcula o risco operacional final;
     4. salva o snapshot localmente;
     5. retorna os dados para o menu.
+
+    Levanta ``SensorReadingError`` caso não seja possível abrir a
+    conexão Serial (por exemplo, quando o simulador Wokwi não está
+    em execução), permitindo que o menu exiba uma mensagem clara em
+    vez de um traceback bruto do pyserial.
     """
 
     print(
         "\nConectando ao ESP32..."
     )
 
-    with serial.serial_for_url(
-        SERIAL_URL,
-        baudrate=SERIAL_BAUD_RATE,
-        timeout=SERIAL_TIMEOUT
-    ) as serial_connection:
+    try:
+        serial_connection = serial.serial_for_url(
+            SERIAL_URL,
+            baudrate=SERIAL_BAUD_RATE,
+            timeout=SERIAL_TIMEOUT
+        )
+
+    except serial.SerialException as error:
+
+        logger.error(
+            "Falha ao conectar à Serial (%s): %s",
+            SERIAL_URL,
+            error,
+        )
+
+        raise SensorReadingError(
+            "Não foi possível conectar ao ESP32/Wokwi em "
+            f"'{SERIAL_URL}'. Verifique se o simulador está em "
+            "execução antes de tentar novamente. "
+            f"Detalhe: {error}"
+        ) from error
+
+    with serial_connection:
 
         while True:
 
@@ -286,15 +341,28 @@ def read_sensor_data() -> dict:
             # Leitura da mensagem Serial
             # ------------------------------------------------
 
-            raw_line = (
-                serial_connection
-                .readline()
-                .decode(
-                    "utf-8",
-                    errors="ignore"
+            try:
+                raw_line = (
+                    serial_connection
+                    .readline()
+                    .decode(
+                        "utf-8",
+                        errors="ignore"
+                    )
+                    .strip()
                 )
-                .strip()
-            )
+
+            except serial.SerialException as error:
+
+                logger.error(
+                    "Falha ao ler dados da Serial: %s",
+                    error,
+                )
+
+                raise SensorReadingError(
+                    "A conexão com o ESP32/Wokwi foi perdida "
+                    f"durante a leitura. Detalhe: {error}"
+                ) from error
 
             # Ignora ciclos sem conteúdo recebido.
             if not raw_line:

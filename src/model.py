@@ -17,6 +17,8 @@ from sklearn.model_selection import (
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+from validation import VALID_RISK_LEVELS, clean_dataframe, format_cleaning_report
+
 
 # ==========================================================
 # Configurações
@@ -78,6 +80,58 @@ print(
 
 print(
     f"Total de registros: {len(df)}"
+)
+
+
+# ==========================================================
+# Limpeza dos dados (duplicidades, ausentes e inconsistências)
+# ==========================================================
+
+# Antes de treinar o modelo, o dataset é revisado para remover
+# linhas duplicadas, converter valores não numéricos das features
+# em ausentes (tratados pelo SimpleImputer do pipeline) e ajustar
+# valores fora do intervalo fisicamente plausível de cada sensor.
+#
+# O rótulo (TARGET) não é tratado por clean_dataframe - ele é uma
+# categoria (LOW/MEDIUM/HIGH/CRITICAL), não um valor numérico - por
+# isso é validado separadamente logo em seguida.
+
+df, cleaning_report = clean_dataframe(
+    df,
+    numeric_columns=FEATURES,
+    required_columns=FEATURES + [TARGET],
+    drop_rows_missing_all=True,
+)
+
+print(
+    "\nRelatório de limpeza dos dados:"
+)
+
+print(
+    format_cleaning_report(
+        cleaning_report
+    )
+)
+
+invalid_target_mask = ~df[TARGET].isin(VALID_RISK_LEVELS)
+invalid_target_count = int(invalid_target_mask.sum())
+
+if invalid_target_count:
+
+    print(
+        f"\n{invalid_target_count} registro(s) descartado(s) por "
+        f"possuir um rótulo de '{TARGET}' ausente ou fora do "
+        f"conjunto esperado {sorted(VALID_RISK_LEVELS)}."
+    )
+
+    df = (
+        df
+        .loc[~invalid_target_mask]
+        .reset_index(drop=True)
+    )
+
+print(
+    f"\nTotal de registros após a limpeza: {len(df)}"
 )
 
 

@@ -3,8 +3,11 @@
 # Integração com API Open-Meteo
 # ==========================================================
 
+import math
+
 import requests
 
+from config import WEATHER_LATITUDE, WEATHER_LONGITUDE
 from logger import get_logger
 
 
@@ -13,11 +16,14 @@ logger = get_logger()
 
 # ==========================================================
 # Localização monitorada
-# São Paulo - SP
 # ==========================================================
 
-LATITUDE = -23.5505
-LONGITUDE = -46.6333
+# Os valores padrão correspondem a São Paulo - SP e podem ser
+# customizados através das variáveis de ambiente
+# AGROGUARDIAN_WEATHER_LATITUDE / AGROGUARDIAN_WEATHER_LONGITUDE
+# (ver .env.example e src/config.py).
+LATITUDE = WEATHER_LATITUDE
+LONGITUDE = WEATHER_LONGITUDE
 
 
 # ==========================================================
@@ -26,11 +32,22 @@ LONGITUDE = -46.6333
 
 API_URL = "https://api.open-meteo.com/v1/forecast"
 
+# Limite superior fisicamente plausível para precipitação diária
+# acumulada (mm). Utilizado apenas como salvaguarda contra
+# respostas inesperadas da API externa.
+MAX_PLAUSIBLE_PRECIPITATION_MM = 500.0
+
 
 def get_precipitation_mm() -> float:
     """
     Obtém a precipitação acumulada do dia através
     da API climática Open-Meteo.
+
+    Em caso de falha na chamada, de resposta incompleta ou de um
+    valor fisicamente implausível (negativo, não numérico ou muito
+    acima do esperado), o erro é registrado no log e a função
+    retorna 0.0 - garantindo que uma instabilidade da API externa
+    nunca interrompa o fluxo de leitura dos sensores.
     """
 
     try:
@@ -64,11 +81,37 @@ def get_precipitation_mm() -> float:
             "precipitation_sum"
         ][0]
 
+        precipitation = float(precipitation)
+
+        if not math.isfinite(precipitation):
+            logger.warning(
+                "API climática retornou um valor não numérico "
+                "(NaN/infinito) para a precipitação. Utilizando 0.0."
+            )
+            return 0.0
+
+        if precipitation < 0:
+            logger.warning(
+                "API climática retornou precipitação negativa "
+                "(%s mm). Ajustando para 0.0.",
+                precipitation,
+            )
+            return 0.0
+
+        if precipitation > MAX_PLAUSIBLE_PRECIPITATION_MM:
+            logger.warning(
+                "API climática retornou precipitação acima do "
+                "limite plausível (%s mm). Ajustando para %s mm.",
+                precipitation,
+                MAX_PLAUSIBLE_PRECIPITATION_MM,
+            )
+            return MAX_PLAUSIBLE_PRECIPITATION_MM
+
         logger.info(
             f"Precipitação obtida: {precipitation} mm."
         )
 
-        return float(precipitation)
+        return precipitation
 
     except requests.RequestException as error:
 
