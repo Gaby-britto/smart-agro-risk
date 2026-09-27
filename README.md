@@ -936,6 +936,13 @@ Foi realizada uma tentativa de execução do fluxo de Machine Learning sem que a
 
 Foram utilizados dados contendo diferentes tipos de inconsistências para verificar o comportamento do processo de limpeza. O pipeline identifica registros duplicados, valores ausentes e valores inválidos antes de prosseguir para o treinamento ou predição.
 
+<img width="1256" height="721" alt="image" src="https://github.com/user-attachments/assets/9546848f-a9cf-4149-92b5-1bc47274f5fe" />
+
+<img width="1419" height="393" alt="image" src="https://github.com/user-attachments/assets/cbb2aca2-849e-464c-9783-a626a07aa1e1" />
+
+<img width="1449" height="936" alt="image" src="https://github.com/user-attachments/assets/62460e5c-5e87-4aba-b384-45dd1588ac24" />
+
+
 Esses testes complementam a suíte automatizada e comprovam a capacidade do sistema de **detectar, tratar e registrar falhas**, mantendo o fluxo da aplicação controlado e rastreável.
 
 A descrição detalhada de cada um dos 50 testes (o que é verificado e por quê) está documentada em [`tests/README.md`](tests/README.md).
