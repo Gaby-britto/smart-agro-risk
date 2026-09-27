@@ -1,4 +1,4 @@
-# 🌱 AgroGuardian AI  
+<img width="949" height="454" alt="image" src="https://github.com/user-attachments/assets/9d4692fd-8df3-441c-a1bb-849886034a0f" /># 🌱 AgroGuardian AI  
 ### Inteligência preditiva e preventiva para operações agrícolas
 ### Transformando decisões agrícolas reativas em inteligência preditiva baseada em dados
 ---
@@ -904,6 +904,39 @@ tests/
 ├── test_dataset_cleaning_integration.py     (integração - limpeza de dataset)
 └── test_end_to_end_pipeline.py              (integração - fluxo ponta a ponta)
 ```
+### Testes de Erro e Resiliência
+
+Além dos testes unitários e de integração, foram realizados testes específicos para validar o comportamento da aplicação diante de falhas e entradas inválidas. O objetivo foi garantir que erros não tratados não interrompam o sistema de forma inesperada e que o usuário receba mensagens claras sobre o problema ocorrido.
+
+Foram validados os seguintes cenários:
+
+- **Erro de conexão com o Wokwi/ESP32:** simulação de indisponibilidade da porta Serial durante a leitura dos sensores. A aplicação identifica a falha de conexão e apresenta uma mensagem de erro orientando a verificar se o simulador está em execução e se a porta configurada está correta.
+- **Erro no Machine Learning:** execução do treinamento sem que o modelo esteja disponível ou sem a preparação necessária dos dados. O sistema impede a execução inválida e informa que o modelo precisa ser treinado antes da utilização.
+- **Valores inconsistentes, duplicados e ausentes:** execução do pipeline com datasets contendo valores ausentes, registros duplicados e dados inconsistentes. A aplicação identifica e trata essas ocorrências antes do treinamento e da predição, evitando que dados inválidos comprometam o resultado.
+- **Dados inválidos provenientes dos sensores:** valores não numéricos, `NaN`, infinitos ou estruturalmente inválidos são rejeitados durante a validação, enquanto valores numéricos fora dos limites físicos plausíveis são ajustados (clipped) e registrados no log.
+- **Falhas no acesso a dados externos:** situações de erro ou dados inválidos provenientes da API climática são tratadas com fallback seguro, evitando a interrupção do pipeline.
+
+As evidências desses testes demonstram o comportamento da aplicação em situações reais de falha, incluindo erros de conexão com o Wokwi, execução inadequada do Machine Learning e tratamento de datasets com inconsistências.
+
+#### Evidências dos testes
+
+**1. Erro de conexão com o Wokwi/ESP32**
+
+O teste foi realizado com o simulador indisponível ou com a porta Serial incorreta. A aplicação captura a exceção de conexão e apresenta uma mensagem orientando a verificar a execução do Wokwi e a configuração da porta.
+
+<img width="616" height="488" alt="image" src="https://github.com/user-attachments/assets/3208d425-886e-4f5d-a066-5f852e9b1b03" />
+
+**2. Erro relacionado ao Machine Learning**
+
+Foi realizada uma tentativa de execução do fluxo de Machine Learning sem que as condições necessárias para utilização do modelo estivessem disponíveis. O sistema identifica a situação e apresenta uma mensagem de erro em vez de permitir uma execução inválida.
+
+<img width="949" height="454" alt="image" src="https://github.com/user-attachments/assets/42d6e1c3-36ea-4bbc-9309-f29f66436dc5" />
+
+**3. Tratamento de valores inconsistentes, duplicidades e faltantes**
+
+Foram utilizados dados contendo diferentes tipos de inconsistências para verificar o comportamento do processo de limpeza. O pipeline identifica registros duplicados, valores ausentes e valores inválidos antes de prosseguir para o treinamento ou predição.
+
+Esses testes complementam a suíte automatizada e comprovam a capacidade do sistema de **detectar, tratar e registrar falhas**, mantendo o fluxo da aplicação controlado e rastreável.
 
 A descrição detalhada de cada um dos 50 testes (o que é verificado e por quê) está documentada em [`tests/README.md`](tests/README.md).
 
