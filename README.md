@@ -1,4 +1,4 @@
-<img width="949" height="454" alt="image" src="https://github.com/user-attachments/assets/9d4692fd-8df3-441c-a1bb-849886034a0f" /># 🌱 AgroGuardian AI  
+# 🌱 AgroGuardian AI  
 ### Inteligência preditiva e preventiva para operações agrícolas
 ### Transformando decisões agrícolas reativas em inteligência preditiva baseada em dados
 ---
