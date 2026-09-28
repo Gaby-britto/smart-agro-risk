@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -24,12 +25,6 @@ SRC_DIRECTORY = (
     / "src"
 )
 
-DATASET_PATH = (
-    PROJECT_ROOT
-    / "data"
-    / "dataset_agroguardian.csv"
-)
-
 
 # Permite importar os módulos localizados dentro de src/.
 if str(SRC_DIRECTORY) not in sys.path:
@@ -38,20 +33,50 @@ if str(SRC_DIRECTORY) not in sys.path:
         str(SRC_DIRECTORY)
     )
 
+# Permite importar o pacote database/ (fora de src/), usado para
+# ler o histórico real de leituras persistidas pelo menu.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(
+        0,
+        str(PROJECT_ROOT)
+    )
+
 
 # ==========================================================
 # Imports da aplicação
 # ==========================================================
 
 from ml.prediction_service import (
-    get_prediction,
-    predict_dataframe
+    get_prediction
 )
 
 from risk.risk_service import (
     evaluate_precipitation_risk,
     evaluate_operational_risk
 )
+
+from exceptions import (
+    DatabaseError,
+    DataValidationError,
+    ModelPredictionError,
+)
+
+from logger import (
+    get_logger,
+    log_event,
+    read_recent_log_lines,
+)
+
+from config import (
+    DATABASE_PATH,
+    EQUIPMENT_IDS,
+    OPERATION_TYPES,
+    OPERATIONAL_REGIONS,
+)
+
+from database.sensor_repository import fetch_sensor_history
+
+logger = get_logger()
 
 
 # ==========================================================
@@ -301,6 +326,116 @@ RISK_ICONS = {
     "CRITICAL": "🔴",
 }
 
+# ==========================================================
+# Histórico real de leituras (banco de dados)
+# ==========================================================
+#
+# Ao contrário do dataset de treinamento (data/dataset_agroguardian
+# .csv, usado apenas para as métricas/gráficos de análise do
+# modelo, mais abaixo), a segmentação por equipamento/região/tipo
+# de operação, a tendência de risco e os alertas são construídos a
+# partir do histórico REAL de leituras, persistido na tabela
+# sensor_readings pela opção "1 - Exibir leitura dos sensores" do
+# menu (ver database/sensor_repository.py). O contexto de cada
+# leitura (região/equipamento/operação) é definido no menu, opção
+# "7 - Selecionar contexto operacional", antes da leitura ser
+# salva.
+#
+# REGIONS/OPERATION_TYPES/EQUIPMENT_IDS vêm de src/config.py - a
+# mesma fonte usada pelo menu para os seletores de contexto - para
+# garantir que as opções mostradas nos filtros do dashboard sejam
+# sempre as mesmas usadas para marcar uma leitura real.
+
+REGIONS = OPERATIONAL_REGIONS
+
+
+@st.cache_data(ttl=30)
+def load_sensor_history(database_modified_time: float) -> pd.DataFrame:
+    """
+    Carrega o histórico real de leituras da tabela sensor_readings.
+
+    ``database_modified_time`` participa apenas da chave de cache
+    do Streamlit: como o arquivo .db muda de "modificado em" a cada
+    leitura salva pelo menu, uma nova leitura feita enquanto o
+    dashboard está aberto aparece automaticamente assim que a
+    página for atualizada (F5), sem precisar reiniciar o Streamlit.
+    O cache também expira sozinho a cada 30 segundos (``ttl=30``),
+    como uma segunda camada de garantia.
+    """
+
+    return fetch_sensor_history()
+
+
+# ==========================================================
+# Alertas e recomendações
+# ==========================================================
+#
+# Traduz o nível de risco em uma mensagem de alerta e em uma
+# recomendação preventiva acionável, com critérios explícitos e
+# interpretáveis, atendendo aos diferentes perfis de usuário
+# (operador de máquinas, gestor de frota, técnico de manutenção e
+# analista da seguradora) descritos no desafio.
+
+RISK_ALERTS = {
+    "LOW": {
+        "message": "Condições operacionais dentro do esperado.",
+        "recommendation": (
+            "Nenhuma ação preventiva adicional é necessária no momento. "
+            "Manter a rotina normal de monitoramento e inspeção do "
+            "equipamento."
+        ),
+    },
+    "MEDIUM": {
+        "message": "Atenção: fatores de risco moderado identificados.",
+        "recommendation": (
+            "Reforçar a observação das condições do solo e da "
+            "inclinação antes de iniciar novas operações. Reavaliar a "
+            "leitura em um intervalo mais curto."
+        ),
+    },
+    "HIGH": {
+        "message": "Alerta: risco operacional elevado.",
+        "recommendation": (
+            "Reduzir a velocidade de operação, evitar áreas próximas a "
+            "corpos d'água ou com inclinação acentuada, e notificar o "
+            "gestor de frota antes de prosseguir."
+        ),
+    },
+    "CRITICAL": {
+        "message": "Alerta crítico: risco iminente de acidente/sinistro.",
+        "recommendation": (
+            "Interromper a operação do equipamento imediatamente, "
+            "acionar a manutenção/gestor de frota e, se aplicável, "
+            "registrar o evento para a análise da seguradora."
+        ),
+    },
+}
+
+
+def render_risk_alert(risk_key: str, sample_size: int) -> None:
+    """Renderiza o bloco de alerta e recomendação para um nível de risco."""
+
+    alert = RISK_ALERTS.get(risk_key, RISK_ALERTS["LOW"])
+    color = RISK_COLORS.get(risk_key, PALETTE["blue_mid"])
+
+    st.markdown(
+        f"""
+        <div class="metric-card" style="border-left: 5px solid {color};">
+            <div style="margin-bottom:0.5rem;">{risk_badge(risk_key)}
+            <span style="color:{PALETTE['text_muted']}; font-size:0.85rem;">
+                (com base em {sample_size} registro(s) filtrado(s))
+            </span></div>
+            <div style="font-weight:600; margin-bottom:0.3rem;">
+                {alert['message']}
+            </div>
+            <div style="color:{PALETTE['text_muted']};">
+                💡 {alert['recommendation']}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 # ==========================================================
 # Funções auxiliares de UI
@@ -371,27 +506,6 @@ def style_fig(fig: go.Figure) -> go.Figure:
     fig.update_yaxes(gridcolor="rgba(143,211,254,0.08)")
 
     return fig
-
-
-# ==========================================================
-# Carregamento do dataset
-# ==========================================================
-
-@st.cache_data
-def load_dataset(
-    file_modified_time: float
-) -> pd.DataFrame:
-    """
-    Carrega o dataset gerado pela aplicação.
-
-    O parâmetro file_modified_time é utilizado para
-    invalidar automaticamente o cache do Streamlit
-    quando o dataset for gerado novamente pelo menu.
-    """
-
-    return pd.read_csv(
-        DATASET_PATH
-    )
 
 
 # ==========================================================
@@ -637,431 +751,553 @@ st.markdown(
 
 
 # ==========================================================
-# Carregamento e processamento automático do dataset
+# Painel Operacional (dados reais do banco de dados)
 # ==========================================================
+#
+# Todo o conteúdo analítico do dashboard (métricas, os 4 gráficos,
+# a tendência de risco e os alertas/recomendações) é construído a
+# partir do histórico REAL de leituras, persistido na tabela
+# sensor_readings pela opção "1 - Exibir leitura dos sensores" do
+# menu (ver database/sensor_repository.py). O dataset de
+# treinamento (data/dataset_agroguardian.csv) segue existindo e é
+# usado para treinar o modelo (opção '3' do menu), mas não alimenta
+# mais nenhuma tela do dashboard - o dashboard reflete somente o
+# que a aplicação efetivamente coletou e processou.
+#
+# predicted_risk, predictive_risk_score e operational_risk já
+# vêm prontos de cada leitura (calculados no momento em que ela foi
+# salva pelo menu - ver menu.py/show_sensor_readings), então não é
+# necessário rodar o modelo de novo aqui: os gráficos simplesmente
+# exibem o que já está persistido.
 
-section_title("📈", "Análise dos Cenários Operacionais")
+section_title("🗄️", "Painel Operacional (Dados Reais do Banco de Dados)")
 
-
-if not DATASET_PATH.exists():
-
-    st.warning(
-        "Dataset não encontrado. "
-        "Gere o dataset pela opção "
-        "'2 - Gerar Dataset' do menu antes "
-        "de abrir o dashboard."
-    )
-
-    st.stop()
-
+database_modified_time = (
+    DATABASE_PATH.stat().st_mtime
+    if DATABASE_PATH.exists()
+    else 0.0
+)
 
 try:
 
-    # ------------------------------------------------------
-    # Controle de atualização do cache
-    # ------------------------------------------------------
+    sensor_history = load_sensor_history(database_modified_time)
 
-    file_modified_time = (
-        DATASET_PATH
-        .stat()
-        .st_mtime
+    log_event(
+        "dashboard_historico_bd_carregado",
+        status="OK",
+        registros=len(sensor_history),
     )
 
+except DatabaseError as error:
 
-    # ------------------------------------------------------
-    # Carregamento do dataset
-    # ------------------------------------------------------
-
-    dataframe = load_dataset(
-        file_modified_time
+    log_event(
+        "dashboard_historico_bd_carregado", status="ERRO", motivo=str(error)
     )
 
-
-    # ------------------------------------------------------
-    # Previsões em lote
-    # ------------------------------------------------------
-
-    # O prediction_service aplica o pipeline treinado
-    # aos registros e adiciona:
-    #
-    # - predicted_risk;
-    # - predictive_risk_score;
-    # - absolute_inclination.
-
-    enriched_dataframe = (
-        predict_dataframe(
-            dataframe
-        )
+    st.error(
+        f"Não foi possível conectar ao banco de dados: {error}"
     )
 
+    sensor_history = pd.DataFrame()
 
 except Exception as error:
 
+    logger.exception(
+        "Erro inesperado ao ler o histórico do banco de dados no "
+        "dashboard."
+    )
+
     st.error(
-        "Não foi possível carregar ou processar "
-        "o dataset."
+        "Não foi possível ler o histórico do banco de dados. O "
+        "detalhe técnico foi registrado em logs/app.log."
     )
 
-    st.exception(
-        error
+    sensor_history = pd.DataFrame()
+
+
+if not sensor_history.empty:
+    # A maior inclinação absoluta (Pitch ou Roll) - usada no
+    # gráfico 3 e na matriz de correlação - não é uma coluna do
+    # banco; é calculada aqui a partir de pitch/roll, do mesmo jeito
+    # que o prediction_service calculava para o dataset de CSV.
+    sensor_history["absolute_inclination"] = (
+        sensor_history[["pitch", "roll"]].abs().max(axis=1)
     )
-
-    st.stop()
-
-
-# ==========================================================
-# Métricas principais
-# ==========================================================
-
-total_records = len(
-    enriched_dataframe
-)
-
-average_score = (
-    enriched_dataframe[
-        "predictive_risk_score"
-    ]
-    .mean()
-)
-
-high_critical_count = (
-    enriched_dataframe[
-        "predicted_risk"
-    ]
-    .isin(
-        [
-            "HIGH",
-            "CRITICAL"
-        ]
-    )
-    .sum()
-)
-
-high_critical_percentage = (
-    high_critical_count
-    / total_records
-    * 100
-)
 
 
 # ----------------------------------------------------------
-# Concordância ML x regras determinísticas
+# Status da conexão
 # ----------------------------------------------------------
 
-if (
-    "operational_risk"
-    in enriched_dataframe.columns
-):
+status_col1, status_col2, status_col3 = st.columns(3)
 
-    agreement_percentage = (
-        (
-            enriched_dataframe[
-                "operational_risk"
-            ]
-            ==
-            enriched_dataframe[
-                "predicted_risk"
-            ]
+with status_col1:
+    metric_card(
+        "Status da conexão",
+        "🟢 Conectado" if DATABASE_PATH.exists() else "🔴 Não encontrado",
+        "🔌",
+    )
+
+with status_col2:
+    metric_card(
+        "Arquivo do banco",
+        DATABASE_PATH.name,
+        "🗄️",
+    )
+
+with status_col3:
+    metric_card(
+        "Leituras reais persistidas",
+        str(len(sensor_history)),
+        "📥",
+    )
+
+st.caption(f"Caminho completo: `{DATABASE_PATH}`")
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+
+if sensor_history.empty:
+
+    st.info(
+        "Ainda não há leituras reais persistidas no banco de dados. "
+        "No menu, execute a opção '4 - Preparar Banco de Dados' "
+        "(caso ainda não tenha rodado) e, em seguida, '1 - Exibir "
+        "leitura dos sensores' (com o Wokwi conectado) para gerar o "
+        "histórico real exibido aqui - métricas, gráficos, tendência "
+        "e alertas. Enquanto isso, o Simulador de Cenário mais abaixo "
+        "já pode ser usado normalmente."
+    )
+
+else:
+
+    # ------------------------------------------------------
+    # Filtros de segmentação (equipamento / região / operação)
+    # ------------------------------------------------------
+    #
+    # Aplicados uma única vez aqui em cima: a partir daqui, TODO o
+    # conteúdo do dashboard (métricas, os 4 gráficos, a tendência e
+    # os alertas) reflete apenas o recorte selecionado.
+
+    st.caption(
+        "Selecione uma região, tipo de operação e/ou equipamento "
+        "para focar todo o painel abaixo (métricas, gráficos, "
+        "tendência e alertas) nesse recorte das leituras reais "
+        "salvas pelo menu."
+    )
+
+    filter_col1, filter_col2, filter_col3 = st.columns(3)
+
+    with filter_col1:
+        region_options = ["Todas as regiões"] + sorted(
+            set(OPERATIONAL_REGIONS) | set(sensor_history["region"].unique())
         )
-        .mean()
-        * 100
-    )
 
-else:
+        selected_region = st.selectbox(
+            "🗺️ Região",
+            options=region_options,
+        )
+
+    with filter_col2:
+        operation_options = ["Todos os tipos"] + sorted(
+            set(OPERATION_TYPES)
+            | set(sensor_history["operation_type"].unique())
+        )
+
+        selected_operation_type = st.selectbox(
+            "🚜 Tipo de operação",
+            options=operation_options,
+        )
+
+    with filter_col3:
+        equipment_options = ["Todos os equipamentos"] + sorted(
+            set(EQUIPMENT_IDS)
+            | set(sensor_history["equipment_id"].unique())
+        )
+
+        selected_equipment = st.selectbox(
+            "🛠️ Equipamento",
+            options=equipment_options,
+        )
+
+    filtered_history = sensor_history.copy()
+
+    if selected_region != "Todas as regiões":
+        filtered_history = filtered_history[
+            filtered_history["region"] == selected_region
+        ]
+
+    if selected_operation_type != "Todos os tipos":
+        filtered_history = filtered_history[
+            filtered_history["operation_type"] == selected_operation_type
+        ]
+
+    if selected_equipment != "Todos os equipamentos":
+        filtered_history = filtered_history[
+            filtered_history["equipment_id"] == selected_equipment
+        ]
+
+    st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+    if filtered_history.empty:
+
+        st.warning(
+            "Nenhuma leitura real encontrada para a combinação de "
+            "filtros selecionada. Ajuste os filtros acima ou registre "
+            "novas leituras pela opção '1' do menu com esse contexto."
+        )
+
+    else:
+
+        # ----------------------------------------------------
+        # Métricas principais
+        # ----------------------------------------------------
+
+        total_records = len(filtered_history)
+
+        average_score = filtered_history["predictive_risk_score"].mean()
+
+        high_critical_count = (
+            filtered_history["predicted_risk"]
+            .isin(["HIGH", "CRITICAL"])
+            .sum()
+        )
+
+        high_critical_percentage = high_critical_count / total_records * 100
+
+        # operational_risk (regra determinística) e predicted_risk
+        # (modelo de ML) já vêm calculados e persistidos desde o
+        # momento da leitura (menu.py/show_sensor_readings).
+        if "operational_risk" in filtered_history.columns:
+
+            agreement_percentage = (
+                (
+                    filtered_history["operational_risk"]
+                    == filtered_history["predicted_risk"]
+                ).mean()
+                * 100
+            )
+
+        else:
+
+            agreement_percentage = None
+
+        metrics_col1, metrics_col2, metrics_col3, metrics_col4 = st.columns(4)
+
+        metric_card(
+            "Leituras no recorte", f"{total_records:,}", "🗂️", metrics_col1
+        )
+        metric_card(
+            "Score médio", f"{average_score:.2f}/100", "⚖️", metrics_col2
+        )
+        metric_card(
+            "Risco Alto/Crítico",
+            f"{high_critical_percentage:.2f}%",
+            "⚠️",
+            metrics_col3,
+        )
 
-    agreement_percentage = None
+        if agreement_percentage is not None:
+            metric_card(
+                "Concordância ML x Regras",
+                f"{agreement_percentage:.2f}%",
+                "🤝",
+                metrics_col4,
+            )
+        else:
+            metric_card("Concordância ML x Regras", "N/D", "🤝", metrics_col4)
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Gráfico 1 - Distribuição dos níveis de risco
+        # ----------------------------------------------------
+
+        section_title("📊", "Distribuição dos Níveis de Risco")
+
+        risk_distribution = (
+            filtered_history["predicted_risk"]
+            .value_counts()
+            .reindex(RISK_ORDER, fill_value=0)
+            .reset_index()
+        )
+
+        risk_distribution.columns = ["Risco", "Quantidade"]
+        risk_distribution["RiscoChave"] = RISK_ORDER
+        risk_distribution["Risco"] = risk_distribution["Risco"].map(
+            RISK_LABELS
+        )
+
+        st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
+
+        bar_chart = px.bar(
+            risk_distribution,
+            x="Risco",
+            y="Quantidade",
+            text="Quantidade",
+            color="RiscoChave",
+            color_discrete_map=RISK_COLORS,
+            title="Distribuição das Classificações (leituras reais)",
+            labels={
+                "Risco": "Nível de risco",
+                "Quantidade": "Quantidade de leituras",
+            },
+        )
+
+        bar_chart.update_traces(marker_line_width=0, textposition="outside")
+        bar_chart.update_layout(showlegend=False)
+        bar_chart = style_fig(bar_chart)
+
+        st.plotly_chart(bar_chart, use_container_width=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Gráfico 2 - Histograma do score preditivo
+        # ----------------------------------------------------
+
+        section_title("📉", "Distribuição do Score Preditivo")
+
+        st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
+
+        histogram = px.histogram(
+            filtered_history,
+            x="predictive_risk_score",
+            nbins=20,
+            title="Distribuição dos Scores de Risco (leituras reais)",
+            labels={"predictive_risk_score": "Score preditivo"},
+            color_discrete_sequence=[PALETTE["blue_mid"]],
+        )
+
+        histogram.update_traces(marker_line_width=0)
+
+        histogram.update_layout(
+            xaxis_title="Score preditivo",
+            yaxis_title="Quantidade de leituras",
+        )
+
+        histogram = style_fig(histogram)
+
+        st.plotly_chart(histogram, use_container_width=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Gráfico 3 - Umidade do solo x inclinação absoluta
+        # ----------------------------------------------------
+
+        section_title("🧭", "Umidade do Solo x Inclinação")
+
+        st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
+
+        scatter = px.scatter(
+            filtered_history,
+            x="soil_moisture",
+            y="absolute_inclination",
+            color="predicted_risk",
+            color_discrete_map=RISK_COLORS,
+            hover_data=[
+                "pitch",
+                "roll",
+                "water_distance",
+                "precipitation_mm",
+                "predictive_risk_score",
+                "region",
+                "equipment_id",
+            ],
+            title="Relação entre Umidade e Inclinação (leituras reais)",
+            labels={
+                "soil_moisture": "Umidade do solo (%)",
+                "absolute_inclination": "Maior inclinação absoluta (°)",
+                "predicted_risk": "Risco previsto",
+                "pitch": "Pitch (°)",
+                "roll": "Roll (°)",
+                "water_distance": "Distância da água (m)",
+                "precipitation_mm": "Precipitação (mm)",
+                "predictive_risk_score": "Score preditivo",
+            },
+        )
+
+        scatter.update_traces(
+            marker=dict(size=9, opacity=0.85, line=dict(width=0))
+        )
+        scatter = style_fig(scatter)
+
+        st.plotly_chart(scatter, use_container_width=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Gráfico 4 - Heatmap de correlação
+        # ----------------------------------------------------
+
+        section_title("🔗", "Correlação das Variáveis")
+
+        correlation_columns = [
+            "soil_moisture",
+            "pitch",
+            "roll",
+            "water_distance",
+            "precipitation_mm",
+            "absolute_inclination",
+            "predictive_risk_score",
+        ]
+
+        correlation_matrix = filtered_history[correlation_columns].corr()
+
+        correlation_labels = {
+            "soil_moisture": "Umidade",
+            "pitch": "Pitch",
+            "roll": "Roll",
+            "water_distance": "Distância Água",
+            "precipitation_mm": "Precipitação",
+            "absolute_inclination": "Inclinação",
+            "predictive_risk_score": "Score",
+        }
+
+        correlation_matrix = correlation_matrix.rename(
+            index=correlation_labels, columns=correlation_labels
+        )
+
+        st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
+
+        heatmap = px.imshow(
+            correlation_matrix,
+            text_auto=".2f",
+            aspect="auto",
+            color_continuous_scale=GREEN_BLUE_SCALE,
+            title="Mapa de Correlação das Variáveis (leituras reais)",
+        )
+
+        heatmap = style_fig(heatmap)
+
+        st.plotly_chart(heatmap, use_container_width=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Histórico e Tendência de Risco
+        # ----------------------------------------------------
+
+        section_title("📈", "Histórico e Tendência de Risco")
+
+        trend_dimension_label = st.radio(
+            "Segmentar tendência por:",
+            options=["Região", "Tipo de operação", "Equipamento"],
+            horizontal=True,
+        )
+
+        TREND_DIMENSION_COLUMNS = {
+            "Região": "region",
+            "Tipo de operação": "operation_type",
+            "Equipamento": "equipment_id",
+        }
+
+        trend_dimension_column = TREND_DIMENSION_COLUMNS[trend_dimension_label]
+
+        # Agrega por dia + dimensão selecionada para suavizar a série
+        # e manter o gráfico legível mesmo com muitas leituras.
+        trend_dataframe = filtered_history.copy()
+        trend_dataframe["dia"] = trend_dataframe["created_at"].dt.floor("D")
+
+        trend_aggregated = (
+            trend_dataframe.groupby(["dia", trend_dimension_column])[
+                "predictive_risk_score"
+            ]
+            .mean()
+            .reset_index()
+        )
+
+        st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
+
+        trend_chart = px.line(
+            trend_aggregated,
+            x="dia",
+            y="predictive_risk_score",
+            color=trend_dimension_column,
+            markers=True,
+            title=(
+                f"Tendência do Score Preditivo por {trend_dimension_label} "
+                "(média diária - leituras reais)"
+            ),
+            labels={
+                "dia": "Data",
+                "predictive_risk_score": "Score preditivo médio",
+                trend_dimension_column: trend_dimension_label,
+            },
+        )
+
+        trend_chart.update_traces(line=dict(width=2))
+        trend_chart = style_fig(trend_chart)
+
+        st.plotly_chart(trend_chart, use_container_width=True)
+
+        st.markdown('</div>', unsafe_allow_html=True)
+
+        st.caption(
+            "⏱️ Cada ponto é uma leitura real, feita pela opção "
+            "'1 - Exibir leitura dos sensores' do menu e persistida "
+            "com data/hora real (created_at) na tabela "
+            "sensor_readings do banco de dados."
+        )
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Alertas e Recomendações
+        # ----------------------------------------------------
+
+        section_title("🚨", "Alertas e Recomendações")
+
+        current_risk_distribution = (
+            filtered_history["predicted_risk"].value_counts()
+        )
+
+        # Nível de risco predominante no recorte filtrado - usado
+        # como "situação atual" para fins do alerta.
+        prevailing_risk = current_risk_distribution.idxmax()
+
+        alert_col, recent_col = st.columns([2, 1])
+
+        with alert_col:
+            render_risk_alert(prevailing_risk, len(filtered_history))
+
+        with recent_col:
+            most_recent_record = filtered_history.sort_values(
+                "created_at", ascending=False
+            ).iloc[0]
+
+            metric_card(
+                "Leitura real mais recente do recorte",
+                f"{risk_badge(most_recent_record['predicted_risk'])}",
+                "🕒",
+            )
+
+            st.caption(
+                most_recent_record["created_at"].strftime("%d/%m/%Y %H:%M")
+                + f" • {most_recent_record['region']} • "
+                f"{most_recent_record['equipment_id']}"
+            )
+
+        st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+        # ----------------------------------------------------
+        # Visualização dos dados processados
+        # ----------------------------------------------------
+
+        with st.expander("📋 Visualizar leituras reais (banco de dados)"):
+
+            st.dataframe(filtered_history, use_container_width=True)
 
 
-col1, col2, col3, col4 = (
-    st.columns(4)
-)
-
-metric_card("Registros analisados", f"{total_records:,}", "🗂️", col1)
-metric_card("Score médio", f"{average_score:.2f}/100", "⚖️", col2)
-metric_card("Risco Alto/Crítico", f"{high_critical_percentage:.2f}%", "⚠️", col3)
-
-if agreement_percentage is not None:
-    metric_card("Concordância ML x Regras", f"{agreement_percentage:.2f}%", "🤝", col4)
-else:
-    metric_card("Concordância ML x Regras", "N/D", "🤝", col4)
-
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-
-# ==========================================================
-# Gráfico 1
-# Distribuição dos níveis de risco
-# ==========================================================
-
-section_title("📊", "Distribuição dos Níveis de Risco")
-
-
-risk_distribution = (
-    enriched_dataframe[
-        "predicted_risk"
-    ]
-    .value_counts()
-    .reindex(
-        RISK_ORDER,
-        fill_value=0
-    )
-    .reset_index()
-)
-
-
-risk_distribution.columns = [
-    "Risco",
-    "Quantidade"
-]
-
-risk_distribution["RiscoChave"] = RISK_ORDER
-
-risk_distribution[
-    "Risco"
-] = risk_distribution[
-    "Risco"
-].map(
-    RISK_LABELS
-)
-
-
-st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
-
-bar_chart = px.bar(
-    risk_distribution,
-    x="Risco",
-    y="Quantidade",
-    text="Quantidade",
-    color="RiscoChave",
-    color_discrete_map=RISK_COLORS,
-    title=(
-        "Distribuição das Classificações Previstas"
-    ),
-    labels={
-        "Risco": "Nível de risco",
-        "Quantidade": "Quantidade de cenários"
-    }
-)
-
-bar_chart.update_traces(marker_line_width=0, textposition="outside")
-bar_chart.update_layout(showlegend=False)
-bar_chart = style_fig(bar_chart)
-
-st.plotly_chart(
-    bar_chart,
-    use_container_width=True
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-
-# ==========================================================
-# Gráfico 2
-# Histograma do score preditivo
-# ==========================================================
-
-section_title("📉", "Distribuição do Score Preditivo")
-
-
-st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
-
-histogram = px.histogram(
-    enriched_dataframe,
-    x="predictive_risk_score",
-    nbins=20,
-    title=(
-        "Distribuição dos Scores de Risco"
-    ),
-    labels={
-        "predictive_risk_score":
-            "Score preditivo"
-    },
-    color_discrete_sequence=[PALETTE["blue_mid"]]
-)
-
-histogram.update_traces(marker_line_width=0)
-
-histogram.update_layout(
-    xaxis_title="Score preditivo",
-    yaxis_title="Quantidade de cenários"
-)
-
-histogram = style_fig(histogram)
-
-st.plotly_chart(
-    histogram,
-    use_container_width=True
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-
-# ==========================================================
-# Gráfico 3
-# Umidade do solo x inclinação absoluta
-# ==========================================================
-
-section_title("🧭", "Umidade do Solo x Inclinação")
-
-
-# absolute_inclination representa a maior magnitude
-# encontrada entre Pitch e Roll.
-#
-# Pitch e Roll continuam separados no modelo e nas regras.
-# Essa variável existe somente para facilitar a análise
-# visual no dashboard.
-
-st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
-
-scatter = px.scatter(
-    enriched_dataframe,
-    x="soil_moisture",
-    y="absolute_inclination",
-    color="predicted_risk",
-    color_discrete_map=RISK_COLORS,
-    hover_data=[
-        "pitch",
-        "roll",
-        "water_distance",
-        "precipitation_mm",
-        "predictive_risk_score"
-    ],
-    title=(
-        "Relação entre Umidade e "
-        "Inclinação Operacional"
-    ),
-    labels={
-        "soil_moisture":
-            "Umidade do solo (%)",
-        "absolute_inclination":
-            "Maior inclinação absoluta (°)",
-        "predicted_risk":
-            "Risco previsto",
-        "pitch":
-            "Pitch (°)",
-        "roll":
-            "Roll (°)",
-        "water_distance":
-            "Distância da água (m)",
-        "precipitation_mm":
-            "Precipitação (mm)",
-        "predictive_risk_score":
-            "Score preditivo"
-    }
-)
-
-scatter.update_traces(marker=dict(size=9, opacity=0.85, line=dict(width=0)))
-scatter = style_fig(scatter)
-
-st.plotly_chart(
-    scatter,
-    use_container_width=True
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-
-# ==========================================================
-# Gráfico 4
-# Heatmap de correlação
-# ==========================================================
-
-section_title("🔗", "Correlação das Variáveis")
-
-
-correlation_columns = [
-    "soil_moisture",
-    "pitch",
-    "roll",
-    "water_distance",
-    "precipitation_mm",
-    "absolute_inclination",
-    "predictive_risk_score"
-]
-
-
-correlation_matrix = (
-    enriched_dataframe[
-        correlation_columns
-    ]
-    .corr()
-)
-
-
-correlation_labels = {
-    "soil_moisture":
-        "Umidade",
-    "pitch":
-        "Pitch",
-    "roll":
-        "Roll",
-    "water_distance":
-        "Distância Água",
-    "precipitation_mm":
-        "Precipitação",
-    "absolute_inclination":
-        "Inclinação",
-    "predictive_risk_score":
-        "Score"
-}
-
-
-correlation_matrix = (
-    correlation_matrix.rename(
-        index=correlation_labels,
-        columns=correlation_labels
-    )
-)
-
-
-st.markdown('<div class="chart-panel">', unsafe_allow_html=True)
-
-heatmap = px.imshow(
-    correlation_matrix,
-    text_auto=".2f",
-    aspect="auto",
-    color_continuous_scale=GREEN_BLUE_SCALE,
-    title=(
-        "Mapa de Correlação das "
-        "Variáveis Operacionais"
-    )
-)
-
-heatmap = style_fig(heatmap)
-
-st.plotly_chart(
-    heatmap,
-    use_container_width=True
-)
-
-st.markdown('</div>', unsafe_allow_html=True)
-
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-
-# ==========================================================
-# Visualização dos dados processados
-# ==========================================================
-
-with st.expander(
-    "📋 Visualizar dados processados"
-):
-
-    st.dataframe(
-        enriched_dataframe,
-        use_container_width=True
-    )
 
 
 # ==========================================================
@@ -1241,11 +1477,51 @@ if st.button(
     # ------------------------------------------------------
     # Previsão Machine Learning
     # ------------------------------------------------------
+    #
+    # Envolvida em try/except para que um problema no modelo (por
+    # exemplo, o arquivo do modelo ter sido removido durante a
+    # sessão) mostre uma mensagem clara em vez de um traceback bruto,
+    # sem derrubar o restante do dashboard.
 
-    prediction = (
-        get_prediction(
-            scenario
+    try:
+
+        prediction = (
+            get_prediction(
+                scenario
+            )
         )
+
+    except (DataValidationError, ModelPredictionError) as error:
+
+        log_event(
+            "dashboard_simulador", status="ERRO", motivo=str(error)
+        )
+
+        st.error(
+            f"Não foi possível gerar a previsão para este cenário: "
+            f"{error}"
+        )
+
+        st.stop()
+
+    except Exception as error:
+
+        logger.exception(
+            "Erro inesperado no simulador de cenário do dashboard."
+        )
+
+        st.error(
+            "Ocorreu um erro inesperado ao analisar o cenário. "
+            "O detalhe técnico foi registrado em logs/app.log."
+        )
+
+        st.stop()
+
+    log_event(
+        "dashboard_simulador",
+        status="OK",
+        predicted_risk=prediction["predicted_risk"],
+        predictive_risk_score=prediction["predictive_risk_score"],
     )
 
 
@@ -1436,6 +1712,27 @@ if st.button(
     )
 
     st.markdown('</div>', unsafe_allow_html=True)
+
+
+# ==========================================================
+# Rastreabilidade (logs)
+# ==========================================================
+#
+# Reaproveita logs/app.log (ver src/logger.py) para que o usuário
+# do dashboard também consiga auditar entradas, saídas e decisões
+# do sistema, sem precisar acessar o arquivo diretamente - o mesmo
+# recurso disponível na opção '6 - Visualizar logs' do menu.
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+with st.expander("🧾 Rastreabilidade - últimos registros de log"):
+
+    log_lines = read_recent_log_lines(limit=50)
+
+    if log_lines:
+        st.code("\n".join(log_lines), language="log")
+    else:
+        st.caption("Nenhum registro de log encontrado ainda.")
 
 
 # ==========================================================

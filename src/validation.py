@@ -29,11 +29,12 @@ Este módulo é utilizado por:
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Iterable
 
 import pandas as pd
 
-from exceptions import DataValidationError
+from exceptions import DataValidationError, WorkflowOrderError
 from logger import get_logger
 
 logger = get_logger()
@@ -388,3 +389,137 @@ def format_cleaning_report(report: dict) -> str:
         )
 
     return "\n".join(lines)
+
+    
+
+# ==========================================================
+# Validação de pré-requisitos do menu (ordem de execução)
+# ==========================================================
+
+"""
+As funções abaixo respondem a um problema diferente das anteriores:
+não se trata de validar o *conteúdo* de um dado, e sim de garantir
+que uma opção do menu só seja executada depois que o seu
+pré-requisito já foi cumprido - por exemplo, "Exibir leitura dos
+sensores" (que usa o modelo treinado para prever o risco e grava o
+resultado no banco) só faz sentido depois que "Treinar Modelo" e
+"Preparar Banco de Dados" já foram executados ao menos uma vez.
+
+Sem essa checagem, o usuário só descobriria o problema através de
+um traceback técnico (``FileNotFoundError``, `sqlite3.OperationalError``
+etc.) vindo de uma camada mais profunda da aplicação. Com ela, o
+menu consegue interromper a operação de forma controlada, com uma
+mensagem que já indica qual opção executar antes - sem derrubar a
+aplicação.
+"""
+
+
+def ensure_file_exists(
+    path: "str | Path",
+    *,
+    what: str,
+    how_to_fix: str,
+) -> None:
+    """
+    Garante que um arquivo (dataset, modelo, banco de dados, etc.)
+    já foi gerado antes de uma etapa que depende dele.
+
+    Levanta ``WorkflowOrderError`` com uma mensagem que descreve o
+    que está faltando (``what``) e a opção do menu que resolve o
+    problema (``how_to_fix``), em vez de deixar a aplicação falhar
+    mais adiante com um erro técnico.
+    """
+
+    file_path = Path(path)
+
+    if not file_path.exists() or not file_path.is_file():
+        raise WorkflowOrderError(
+            f"{what} ainda não foi encontrado(a) "
+            f"({file_path}). {how_to_fix}"
+        )
+
+
+def ensure_dataset_ready(dataset_path: "str | Path") -> None:
+    """
+    Garante que o dataset utilizado pelo treinamento do modelo e
+    pelo dashboard já foi gerado.
+    """
+
+    ensure_file_exists(
+        dataset_path,
+        what="O dataset de cenários operacionais",
+        how_to_fix=(
+            "Execute a opção '2 - Gerar Dataset' do menu antes de "
+            "continuar."
+        ),
+    )
+
+
+def ensure_model_ready(model_path: "str | Path") -> None:
+    """
+    Garante que o modelo de Machine Learning já foi treinado e
+    salvo em disco antes de qualquer previsão (leitura de sensor,
+    simulador do dashboard, previsão em lote).
+    """
+
+    ensure_file_exists(
+        model_path,
+        what="O modelo de Machine Learning treinado",
+        how_to_fix=(
+            "Execute a opção '3 - Treinar Modelo' do menu antes de "
+            "continuar (é necessário ter gerado o dataset antes, "
+            "com a opção '2')."
+        ),
+    )
+
+
+def ensure_database_ready(database_path: "str | Path") -> None:
+    """
+    Garante que o banco de dados SQLite já foi criado (tabelas
+    ``sensors``/``sensor_readings``) antes de qualquer tentativa de
+    persistir uma leitura.
+
+    Verifica não apenas a existência do arquivo, mas também que a
+    tabela ``sensor_readings`` já foi criada - um arquivo `.db`
+    vazio (por exemplo, criado por engano por outro processo) não é
+    suficiente.
+    """
+
+    import sqlite3
+
+    ensure_file_exists(
+        database_path,
+        what="O banco de dados",
+        how_to_fix=(
+            "Execute a opção '4 - Preparar Banco de Dados' do menu "
+            "antes de continuar."
+        ),
+    )
+
+    try:
+        connection = sqlite3.connect(database_path)
+
+        try:
+            cursor = connection.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name='sensor_readings'"
+            )
+
+            table_exists = cursor.fetchone() is not None
+
+        finally:
+            connection.close()
+
+    except sqlite3.Error as error:
+        raise WorkflowOrderError(
+            "Não foi possível verificar o banco de dados "
+            f"({database_path}): {error}. Execute a opção "
+            "'4 - Preparar Banco de Dados' do menu."
+        ) from error
+
+    if not table_exists:
+        raise WorkflowOrderError(
+            "O banco de dados existe, mas a tabela 'sensor_readings' "
+            "ainda não foi criada. Execute a opção "
+            "'4 - Preparar Banco de Dados' do menu antes de continuar."
+        )

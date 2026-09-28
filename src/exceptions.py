@@ -59,3 +59,18 @@ class ModelPredictionError(AgroGuardianError):
     disponível ou não consegue gerar uma previsão a partir dos
     dados informados.
     """
+
+class WorkflowOrderError(AgroGuardianError):
+    """
+    Levantada quando o usuário tenta executar uma opção do menu (ou
+    do dashboard) cujo pré-requisito ainda não foi cumprido - por
+    exemplo, treinar o modelo antes de gerar o dataset, ou abrir o
+    dashboard antes de existir um dataset processado.
+
+    Em vez de deixar a aplicação falhar com um erro técnico (ex.:
+    ``FileNotFoundError``) vindo de uma camada mais profunda, essa
+    exceção é levantada explicitamente pela camada de validação
+    (``src/validation.py``) assim que o pré-requisito é checado,
+    com uma mensagem que já indica ao usuário qual opção do menu
+    executar antes.
+    """
