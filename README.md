@@ -865,6 +865,21 @@ Três módulos novos foram adicionados a `src/` para organizar responsabilidades
 - **`src/validation.py`** - validação de leituras individuais (limites físicos plausíveis de cada sensor, enum de risco `LOW/MEDIUM/HIGH/CRITICAL`) e limpeza de DataFrames em lote (duplicidades, valores ausentes e inconsistentes);
 - **`src/config.py`** - leitura centralizada de variáveis de ambiente (arquivo `.env`), com valores padrão idênticos aos utilizados nas Sprints anteriores.
 
+## Validação da Ordem de Execução do Menu
+
+Como as opções do menu têm dependências entre si (ex.: "Treinar Modelo" depende de um dataset já gerado; "Exibir leitura dos sensores" depende do modelo treinado *e* do banco de dados preparado; "Abrir Dashboard" depende do dataset *e* do modelo), `src/exceptions.py` ganhou uma nova exceção, `WorkflowOrderError`, e `src/validation.py` ganhou três funções de checagem (`ensure_dataset_ready`, `ensure_model_ready`, `ensure_database_ready`).
+
+Cada opção do menu chama a checagem correspondente **antes** de executar:
+
+```python
+elif option == "1":
+    ensure_model_ready(MODEL_PATH)
+    ensure_database_ready(DATABASE_PATH)
+    show_sensor_readings()
+```
+
+Se o pré-requisito não foi cumprido, o usuário recebe uma mensagem que já indica qual opção do menu resolve o problema (ex.: *"Execute a opção '3 - Treinar Modelo' do menu antes de continuar"*), em vez de um traceback técnico. O laço principal do menu (`src/menu.py`) também passou a capturar cada exceção conhecida da aplicação separadamente (`WorkflowOrderError`, `SensorReadingError`, `DataValidationError`, `ModelPredictionError`, `DatabaseError`), com um `except Exception` final garantindo que nenhum erro não previsto derruba o sistema - o traceback completo vai para o log, e uma mensagem curta orienta o usuário a consultar a opção "6 - Visualizar logs".
+
 ##  Engenharia de Dados e Modelo
 
 O tratamento de **missing values, duplicidades e dados inconsistentes** (item central desta Sprint) foi revisado em toda a extensão do pipeline:
@@ -881,6 +896,33 @@ Em todos os casos, um valor numérico fora do intervalo plausível é ajustado (
 
 O fluxo de ponta a ponta (sensores → clima → risco → Machine Learning → banco de dados) é exercitado de forma automatizada e determinística pelos testes de integração descritos abaixo, sem depender de hardware real ou da API climática externa - o que permite validar a integração de forma reproduzível em qualquer ambiente.
 
+## Evolução do Dashboard
+
+O dashboard (`dashboard/app.py`) deixou de ser apenas uma análise do dataset de treinamento em CSV e passou a ser um painel operacional conectado ao **banco de dados real** (`sensor_readings`), atendendo diretamente ao requisito de apresentar **score + histórico/tendência + alerta + recomendação**, com segmentação por equipamento, região e tipo de operação:
+
+- **Conexão real com o banco:** `database/sensor_repository.fetch_sensor_history()` lê diretamente a tabela `sensor_readings` - todas as leituras salvas pela opção "1 - Exibir leitura dos sensores" do menu. As métricas, os 4 gráficos, a tendência e os alertas refletem exatamente o que a aplicação coletou e processou, não uma simulação em cima do dataset de treino;
+- **Contexto operacional:** cada leitura salva no banco é marcada com região, equipamento e tipo de operação, definidos no menu através da nova opção "7 - Selecionar contexto operacional" (`src/menu.py`). As colunas `region`, `equipment_id` e `operation_type` foram adicionadas à tabela `sensor_readings` via migração automática e retrocompatível (`database_setup._add_missing_sensor_reading_columns`), preservando os dados já existentes em bancos de Sprints anteriores;
+- **Filtros de segmentação:** três seletores (região, tipo de operação, equipamento) no topo do painel filtram simultaneamente as métricas, os 4 gráficos, a tendência e os alertas exibidos abaixo;
+- **Histórico e tendência de risco:** gráfico de linha do score preditivo médio por dia, segmentável por região, tipo de operação ou equipamento (dimensão escolhida pelo usuário em tempo real);
+- **Alertas e recomendações:** a partir do recorte filtrado, o dashboard identifica o nível de risco predominante e exibe uma mensagem de alerta com critério explícito (LOW → nenhuma ação adicional; MEDIUM → reforçar observação; HIGH → reduzir velocidade e notificar o gestor; CRITICAL → interromper a operação imediatamente), junto com uma recomendação preventiva acionável;
+- **Tratamento de exceções:** o carregamento do histórico e o simulador de cenário capturam `DatabaseError`/`DataValidationError`/`ModelPredictionError` especificamente, exibindo uma mensagem clara em vez de travar o dashboard - inclusive quando o banco ainda está vazio, caso em que o painel orienta o usuário a rodar as opções "4" e "1" do menu, mantendo o Simulador de Cenário disponível normalmente;
+- **`scripts/seed_demo_data.py`:** script auxiliar que popula `sensor_readings` com leituras de demonstração (usando o mesmo pipeline de validação e o mesmo modelo treinado da aplicação, apenas sem depender do hardware simulado no Wokwi), útil para gerar rapidamente um histórico variado para testes e capturas de tela. Uso: `python scripts/seed_demo_data.py --n 70 --days 21 --reset`.
+
+#### Evidências do Dashboard
+
+
+**1. Painel operacional com filtros, métricas e gráficos (dados reais do banco)**
+
+<!-- <img src="COLE_O_LINK_AQUI" /> -->
+
+**2. Histórico e tendência de risco segmentada por região/equipamento/operação**
+
+<!-- <img src="COLE_O_LINK_AQUI" /> -->
+
+**3. Alertas e recomendações para o recorte selecionado**
+
+<!-- <img src="COLE_O_LINK_AQUI" /> -->
+
 ##  Segurança e Rastreabilidade
 
 - **Variáveis de ambiente:** o arquivo `.env` (já protegido pelo `.gitignore`) passou a ser efetivamente utilizado através de `src/config.py` e da biblioteca `python-dotenv`, para o caminho do banco de dados, as coordenadas da API climática e os parâmetros da comunicação Serial. O arquivo `.env.example` documenta todas as variáveis suportadas;
@@ -888,6 +930,17 @@ O fluxo de ponta a ponta (sensores → clima → risco → Machine Learning → 
 - **Higiene do repositório:** o arquivo `database/agroguardian.db` - que contém dados operacionais gerados em tempo de execução - foi removido do versionamento (`git rm --cached`) e adicionado ao `.gitignore`, já que um banco de dados não deve ser versionado junto ao código-fonte;
 - **Consultas parametrizadas:** todo o acesso ao banco de dados já utilizava (e continua utilizando) *placeholders* (`?`) nas consultas SQL, prevenindo injeção de SQL;
 - **Rastreabilidade:** todas as camadas novas (`validation.py`, `config.py`, além dos módulos já existentes) registram no log (`logs/app.log`) os ajustes, descartes e erros ocorridos durante o processamento, sustentando a auditoria e a explicabilidade do score de risco.
+
+### Detalhamento: evolução do logger
+
+`src/logger.py` evoluiu de uma configuração mínima (`logging.basicConfig` escrevendo em um único arquivo, sem rotação e sem contexto) para uma camada de auditoria:
+
+- **rotação por tamanho:** `logs/app.log` agora usa `RotatingFileHandler` (até 5 arquivos de ~1 MB cada), evitando crescimento ilimitado;
+- **nível configurável:** respeita `AGROGUARDIAN_LOG_LEVEL` (`.env`), em vez de estar fixo em `INFO`;
+- **formato com contexto:** cada linha inclui módulo, função e número da linha de origem, facilitando localizar a causa de um problema;
+- **alertas no console:** eventos de severidade `WARNING` ou superior também aparecem no console do menu/dashboard, além de já estarem registrados em log;
+- **`log_event()`:** padroniza o registro de entradas, saídas e decisões do sistema (leitura de sensor, previsão do modelo, persistência no banco, navegação no menu, opções rejeitadas por pré-requisito não cumprido) em um formato único e pesquisável;
+- **log acessível ao usuário final:** a opção "6 - Visualizar logs" do menu e o expander "🧾 Rastreabilidade" do dashboard exibem as últimas linhas do arquivo diretamente para o operador, o gestor de frota ou o analista da seguradora - sem exigir acesso ao sistema de arquivos.
 
 ##  Testes Automatizados
 
@@ -962,12 +1015,16 @@ agroguardian-ai/
 ├── data/
 ├── database/
 │   └── sensor_repository.py
+│       (agora com fetch_sensor_history + colunas region/equipment_id/operation_type)
 │
 ├── docs/
 │   └── ARCHITECTURE.md          <- novo: diagrama de arquitetura final
 │
 ├── logs/
 ├── models/
+│
+├── scripts/                     <- novo: script para popular o banco com dados de demonstração
+│   └── seed_demo_data.py
 │
 ├── src/
 │   ├── ml/
@@ -1002,6 +1059,9 @@ agroguardian-ai/
 - Validação da integração entre os componentes do fluxo de ponta a ponta;
 - Segurança e rastreabilidade consolidadas (variáveis de ambiente, controle de acesso ao banco, higiene do repositório);
 - Testes automatizados (unitários e de integração);
+- Dashboard evoluído para um painel operacional conectado ao banco de dados: score, histórico/tendência de risco e alertas/recomendações, com segmentação por região, tipo de operação e equipamento;
+- Logger evoluído para uma camada de auditoria (rotação, contexto, `log_event`) e exposto ao usuário final pela opção "6" do menu e por um painel de rastreabilidade no dashboard;
+- Validação da ordem de execução do menu (`WorkflowOrderError`), impedindo que o usuário execute uma opção antes de seu pré-requisito;
 - Diagrama de arquitetura final.
 
 ---
