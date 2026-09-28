@@ -923,7 +923,10 @@ O dashboard (`dashboard/app.py`) deixou de ser apenas uma análise do dataset de
 
 **3. Alertas e recomendações para o recorte selecionado**
 
-<img width="1913" height="788" alt="image" src="https://github.com/user-attachments/assets/40ac0db1-3253-4ae5-92bd-3b58a6b3b2e9" />
+<img width="1894" height="788" alt="image" src="https://github.com/user-attachments/assets/eab628f5-e7a1-4679-a50f-7cc117caea1f" />
+<img width="1890" height="757" alt="image" src="https://github.com/user-attachments/assets/dfc381af-f645-4b60-8923-a506846159ea" />
+
+
 
 
 ##  Segurança e Rastreabilidade
