@@ -913,15 +913,18 @@ O dashboard (`dashboard/app.py`) deixou de ser apenas uma análise do dataset de
 
 **1. Painel operacional com filtros, métricas e gráficos (dados reais do banco)**
 
-<!-- <img src="COLE_O_LINK_AQUI" /> -->
+<img width="1919" height="868" alt="image" src="https://github.com/user-attachments/assets/184a31f6-8929-4053-9121-535b263b1060" />
+
 
 **2. Histórico e tendência de risco segmentada por região/equipamento/operação**
 
-<!-- <img src="COLE_O_LINK_AQUI" /> -->
+<img width="1912" height="855" alt="image" src="https://github.com/user-attachments/assets/282c1795-1a12-4a24-9ae7-5607e0763728" />
+
 
 **3. Alertas e recomendações para o recorte selecionado**
 
-<!-- <img src="COLE_O_LINK_AQUI" /> -->
+<img width="1913" height="788" alt="image" src="https://github.com/user-attachments/assets/40ac0db1-3253-4ae5-92bd-3b58a6b3b2e9" />
+
 
 ##  Segurança e Rastreabilidade
 
