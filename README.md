@@ -900,16 +900,20 @@ O fluxo de ponta a ponta (sensores → clima → risco → Machine Learning → 
 
 O dashboard (`dashboard/app.py`) deixou de ser apenas uma análise do dataset de treinamento em CSV e passou a ser um painel operacional conectado ao **banco de dados real** (`sensor_readings`), atendendo diretamente ao requisito de apresentar **score + histórico/tendência + alerta + recomendação**, com segmentação por equipamento, região e tipo de operação:
 
-- **Conexão real com o banco:** `database/sensor_repository.fetch_sensor_history()` lê diretamente a tabela `sensor_readings` - todas as leituras salvas pela opção "1 - Exibir leitura dos sensores" do menu. As métricas, os 4 gráficos, a tendência e os alertas refletem exatamente o que a aplicação coletou e processou, não uma simulação em cima do dataset de treino;
+- **Conexão real com o banco:** `database/sensor_repository.fetch_sensor_history()` lê diretamente a tabela `sensor_readings`, que armazena todas as leituras salvas pela opção "1 - Exibir leitura dos sensores" do menu (dados vindos dos sensores) e, opcionalmente, leituras de demonstração inseridas por `scripts/seed_demo_data.py`. As métricas, os 4 gráficos, a tendência e os alertas refletem o conteúdo dessa tabela, e não uma simulação sobre o dataset de treino.
 - **Contexto operacional:** cada leitura salva no banco é marcada com região, equipamento e tipo de operação, definidos no menu através da nova opção "7 - Selecionar contexto operacional" (`src/menu.py`). As colunas `region`, `equipment_id` e `operation_type` foram adicionadas à tabela `sensor_readings` via migração automática e retrocompatível (`database_setup._add_missing_sensor_reading_columns`), preservando os dados já existentes em bancos de Sprints anteriores;
 - **Filtros de segmentação:** três seletores (região, tipo de operação, equipamento) no topo do painel filtram simultaneamente as métricas, os 4 gráficos, a tendência e os alertas exibidos abaixo;
 - **Histórico e tendência de risco:** gráfico de linha do score preditivo médio por dia, segmentável por região, tipo de operação ou equipamento (dimensão escolhida pelo usuário em tempo real);
 - **Alertas e recomendações:** a partir do recorte filtrado, o dashboard identifica o nível de risco predominante e exibe uma mensagem de alerta com critério explícito (LOW → nenhuma ação adicional; MEDIUM → reforçar observação; HIGH → reduzir velocidade e notificar o gestor; CRITICAL → interromper a operação imediatamente), junto com uma recomendação preventiva acionável;
 - **Tratamento de exceções:** o carregamento do histórico e o simulador de cenário capturam `DatabaseError`/`DataValidationError`/`ModelPredictionError` especificamente, exibindo uma mensagem clara em vez de travar o dashboard - inclusive quando o banco ainda está vazio, caso em que o painel orienta o usuário a rodar as opções "4" e "1" do menu, mantendo o Simulador de Cenário disponível normalmente;
-- **`scripts/seed_demo_data.py`:** script auxiliar que popula `sensor_readings` com leituras de demonstração (usando o mesmo pipeline de validação e o mesmo modelo treinado da aplicação, apenas sem depender do hardware simulado no Wokwi), útil para gerar rapidamente um histórico variado para testes e capturas de tela. Uso: `python scripts/seed_demo_data.py --n 70 --days 21 --reset`.
+- **`scripts/seed_demo_data.py`**: script auxiliar usado **exclusivamente para popular o banco com leituras de demonstração** (testes e capturas de tela). Ele utiliza o mesmo pipeline de validação e o mesmo modelo treinado da aplicação, mas não depende do hardware simulado no Wokwi. O dashboard **não é dependente dele**: em uso normal, as leituras exibidas vêm dos sensores (ESP32/Wokwi) através da opção "1 - Exibir leitura dos sensores" do menu, e o painel lê tudo da mesma tabela `sensor_readings`, seja o registro proveniente do sensor ou do script de demonstração.
+
+  Uso: `python scripts/seed_demo_data.py --n 70 --days 21 --reset`
+
+  > ⚠️ **Atenção:** a flag `--reset` limpa a tabela `sensor_readings` antes de popular. Não utilize se quiser preservar leituras já coletadas pelo menu.
 
 #### Evidências do Dashboard
-
+> **Nota sobre os dados das evidências:** as capturas abaixo foram geradas com um histórico de demonstração populado por `scripts/seed_demo_data.py`, a fim de exibir uma variedade de regiões, equipamentos e níveis de risco. O dashboard, no entanto, também exibe as leituras coletadas pelos sensores: toda leitura feita pela opção "1" do menu é gravada na mesma tabela `sensor_readings` e aparece no painel junto com os demais registros.
 
 **1. Painel operacional com filtros, métricas e gráficos (dados reais do banco)**
 
