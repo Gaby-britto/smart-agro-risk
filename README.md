@@ -955,6 +955,9 @@ tests/
 ├── test_config.py                           (unitário)
 ├── test_database.py                         (integração - SQLite temporário)
 ├── test_dataset_cleaning_integration.py     (integração - limpeza de dataset)
+├── test_workflow_validation.py              (unitário - ordem de execução do menu)
+├── test_logger.py                           (unitário - log_event / rotação / leitura do log)
+├── test_sensor_history.py                   (integração - histórico real e migração do banco)
 └── test_end_to_end_pipeline.py              (integração - fluxo ponta a ponta)
 ```
 ### Testes de Erro e Resiliência
