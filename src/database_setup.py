@@ -84,6 +84,42 @@ def get_connection() -> sqlite3.Connection:
 
 
 # ==========================================================
+# Migração de esquema (bancos criados em Sprints anteriores)
+# ==========================================================
+
+# Colunas de contexto operacional adicionadas na Sprint 4, usadas
+# pelo dashboard para segmentar o histórico real de leituras por
+# equipamento, região e tipo de operação.
+_SENSOR_READINGS_NEW_COLUMNS = [
+    "region",
+    "equipment_id",
+    "operation_type",
+]
+
+
+def _add_missing_sensor_reading_columns(cursor: sqlite3.Cursor) -> None:
+    """
+    Adiciona à tabela sensor_readings as colunas introduzidas nesta
+    Sprint, caso ainda não existam.
+
+    O SQLite não suporta ``ALTER TABLE ... ADD COLUMN IF NOT
+    EXISTS``, então a existência de cada coluna é checada
+    manualmente via ``PRAGMA table_info`` antes de tentar
+    adicioná-la - evitando um ``sqlite3.OperationalError`` ao
+    rodar a configuração do banco mais de uma vez.
+    """
+
+    cursor.execute("PRAGMA table_info(sensor_readings)")
+    existing_columns = {row[1] for row in cursor.fetchall()}
+
+    for column_name in _SENSOR_READINGS_NEW_COLUMNS:
+        if column_name not in existing_columns:
+            cursor.execute(
+                f"ALTER TABLE sensor_readings ADD COLUMN {column_name} TEXT"
+            )
+
+
+# ==========================================================
 # Criação das tabelas
 # ==========================================================
 
@@ -139,13 +175,31 @@ def create_tables():
                 sensor_operational_risk TEXT NOT NULL,
                 operational_risk TEXT NOT NULL,
 
-                predicted_risk TEXT NOT NULL,
+                               predicted_risk TEXT NOT NULL,
                 predictive_risk_score REAL NOT NULL,
+
+                region TEXT,
+                equipment_id TEXT,
+                operation_type TEXT,
 
                 created_at TIMESTAMP
                     DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        conn.commit()
+
+        # ----------------------------------------------------
+        # Migração de bancos criados antes da Sprint 4
+        # ----------------------------------------------------
+        #
+        # Quem já tinha um banco de dados gerado nas Sprints
+        # anteriores (sem as colunas region/equipment_id/
+        # operation_type) não perde os dados já persistidos: as
+        # colunas novas são adicionadas via ALTER TABLE, ficando
+        # NULL nos registros antigos (exibidos como "Não informado"
+        # pelo dashboard).
+        _add_missing_sensor_reading_columns(cursor)
 
         conn.commit()
 

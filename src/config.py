@@ -125,3 +125,51 @@ LOG_LEVEL = get_str(
     "AGROGUARDIAN_LOG_LEVEL",
     "INFO",
 )
+
+# ==========================================================
+# Contexto operacional (equipamento / região / tipo de operação)
+# ==========================================================
+#
+# Usado para segmentar as leituras reais persistidas no banco de
+# dados (tabela sensor_readings) por equipamento, região e tipo de
+# operação - ver menu.py (seleção do contexto atual antes de uma
+# leitura) e dashboard/app.py (filtros e tendência de risco).
+#
+# Os valores padrão podem ser sobrescritos via .env, mas a lista de
+# opções em si (REGIONS/OPERATION_TYPES) é fixa, pois corresponde às
+# opções apresentadas nos seletores do menu e do dashboard.
+
+OPERATIONAL_REGIONS = [
+    "Sul",
+    "Sudeste",
+    "Centro-Oeste",
+    "Nordeste",
+    "Norte",
+]
+
+OPERATION_TYPES = [
+    "Colheita",
+    "Plantio",
+    "Pulverização",
+    "Preparo de Solo",
+]
+
+EQUIPMENT_IDS = [
+    f"EQ-{number:02d}"
+    for number in range(1, 13)
+]
+
+DEFAULT_REGION = get_str(
+    "AGROGUARDIAN_DEFAULT_REGION",
+    OPERATIONAL_REGIONS[0],
+)
+
+DEFAULT_OPERATION_TYPE = get_str(
+    "AGROGUARDIAN_DEFAULT_OPERATION_TYPE",
+    OPERATION_TYPES[0],
+)
+
+DEFAULT_EQUIPMENT_ID = get_str(
+    "AGROGUARDIAN_DEFAULT_EQUIPMENT_ID",
+    EQUIPMENT_IDS[0],
+)
